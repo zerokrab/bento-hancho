@@ -1,5 +1,4 @@
-use crate::bento::{BonsaiClient};
-use crate::db::{DbError, JobEntry, ManagerDb, SQLiteDB};
+use crate::db::{DbError, ManagerDb, SQLiteDB};
 use crate::taskdb_ext;
 use crate::taskdb_ext::TaskDbJob;
 use anyhow::{Context, anyhow};
@@ -10,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use sqlx::{Database, PgPool, Pool, Postgres};
+use sqlx::{PgPool};
 use taskdb::JobState;
 use thiserror::Error;
 use tokio::fs;

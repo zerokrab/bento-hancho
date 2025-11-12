@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use taskdb::JobState;
 use thiserror::Error;
-use uuid::Uuid;
 
 #[derive(Error, Debug)]
 pub enum DbError {

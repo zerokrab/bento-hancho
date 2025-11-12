@@ -11,11 +11,11 @@ bento-hancho is a middleware for Bento clusters to improve scalability, performa
 To run tests that require a Bento cluster:
 ```shell
 # Start postgres instance
-./boundless/bento/scripts/docker-setup.sh
+pushd ./boundless/bento && ./scripts/docker-setup.sh && popd
 
 # Run tests
- DATABASE_URL=postgres://postgres:password@localhost:5432/bento_test cargo test ...
+DATABASE_URL=postgres://postgres:password@localhost:5432/bento_test cargo test ...
 
 # Destroy postgres instance
-./boundless/bento/scripts/docker-cleanup.sh
+pushd ./boundless/bento/ && scripts/docker-cleanup.sh && popd
 ```

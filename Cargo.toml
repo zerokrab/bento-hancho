@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.100"
 axum = "0.7"
-bonsai-sdk = "1.4.1"
+bonsai-sdk = { version = "1.4.1", features = ["non_blocking"] }
 clap = { version = "4.5.51", features = ["derive", "env"] }
 risc0-zkvm = "3.0.3"
 serde = "1.0.228"

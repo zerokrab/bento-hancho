@@ -71,6 +71,7 @@ pub trait ManagerDb {
     async fn remove_job(&self, job_id: String) -> Result<(), DbError>;
 }
 
+#[derive(Clone)]
 pub struct SQLiteDB {
     pool: SqlitePool,
 }

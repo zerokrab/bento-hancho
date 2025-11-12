@@ -1,6 +1,6 @@
-use anyhow::{anyhow, Context, Result};
-use bento_manager::db::SQLiteDB;
-use bento_manager::{api, cluster_manager};
+use anyhow::{Context, Result, anyhow};
+use bento_hancho::db::SQLiteDB;
+use bento_hancho::{api, cluster_manager};
 use clap::Parser;
 
 #[tokio::main]
@@ -19,7 +19,7 @@ async fn main() -> Result<()> {
 
     match cluster_manager.refresh_all().await {
         Ok(_) => {}
-        Err(e) => { return Err(anyhow!("Failed to refresh clusters: {}", e)) }
+        Err(e) => return Err(anyhow!("Failed to refresh clusters: {}", e)),
     }
 
     api::run(&args, cluster_manager)

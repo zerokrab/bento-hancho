@@ -19,11 +19,11 @@ use bonsai_sdk::responses::{
     CreateSessRes, ImgUploadRes, ProofReq, ReceiptDownload, SessionStats, SessionStatusRes,
     SnarkReq, SnarkStatusRes, UploadRes,
 };
-use risc0_zkvm::{compute_image_id};
+use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
 use sqlx::{SqlitePool, postgres::PgPoolOptions};
 use std::sync::Arc;
-use taskdb::{TaskDbErr};
+use taskdb::TaskDbErr;
 use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::{

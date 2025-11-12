@@ -1,3 +1,4 @@
+use crate::bento::{BonsaiClient};
 use crate::db::{DbError, JobEntry, ManagerDb, SQLiteDB};
 use crate::taskdb_ext;
 use crate::taskdb_ext::TaskDbJob;
@@ -9,9 +10,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use sqlx::{Database, PgPool, Pool, Postgres};
 use taskdb::JobState;
-use tokio::fs;
 use thiserror::Error;
+use tokio::fs;
 
 // TODO: Will need to support multiple priorities...
 const API_KEY: &str = "v1:reserved:1000";
@@ -42,9 +44,9 @@ pub struct ClusterConfig {
 struct Cluster {
     id: ClusterId,
     client: bonsai_sdk::blocking::Client,
-    db_pool: sqlx::PgPool,
-    cfg: ClusterConfig,
+    db_pool: PgPool,
 }
+
 pub struct ClusterManager {
     clusters: HashMap<ClusterId, Cluster>,
     db: SQLiteDB,
@@ -88,14 +90,26 @@ impl ClusterManager {
                 cluster.id,
                 Cluster {
                     id: cluster.id,
-                    client,
+                    client: client,
                     db_pool,
-                    cfg: cluster,
                 },
             );
         }
 
         Ok(ClusterManager { clusters: map, db })
+    }
+
+    #[cfg(test)]
+    fn from_cluster(cluster: Cluster, db: SQLiteDB) -> ClusterManager {
+
+        let mut clusters = HashMap::new();
+
+        clusters.insert(cluster.id, cluster);
+
+        ClusterManager {
+            clusters,
+            db
+        }
     }
 
     pub async fn refresh_job_state(&self, cluster_id: ClusterId) -> Result<(), ClusterManagerErr> {
@@ -104,10 +118,10 @@ impl ClusterManager {
             .get(&cluster_id)
             .ok_or_else(|| ClusterManagerErr::UnknownId)?;
         let running_jobs =
-            taskdb_ext::get_all_running_jobs(&cluster.db_pool, String::from(API_KEY))
-                .await?;
+            taskdb_ext::get_all_running_jobs(&cluster.db_pool, String::from(API_KEY)).await?;
 
-        let mut running_jobs_map = running_jobs.into_iter()
+        let mut running_jobs_map = running_jobs
+            .into_iter()
             .map(|j| (j.id.clone(), j))
             .collect::<HashMap<String, TaskDbJob>>();
 
@@ -120,7 +134,9 @@ impl ClusterManager {
                     running_jobs_map.remove(&kj.id);
                 }
             } else {
-                self.db.new_job(kj.id.clone(), cluster_id, &kj.state).await?;
+                self.db
+                    .new_job(kj.id.clone(), cluster_id, &kj.state)
+                    .await?;
             }
         }
 
@@ -218,32 +234,43 @@ impl ClusterManager {
     }
 }
 
-
 #[cfg(test)]
-mod tests{
-    use sqlx::{PgPool};
+mod tests {
     use super::*;
+    use httpmock::prelude::*;
+    use sqlx::{PgPool, Sqlite};
+    use uuid::Uuid;
 
     #[sqlx::test]
-    async fn refresh_cluster(pool: PgPool) -> anyhow::Result<()>{
-        let db = SQLiteDB::new("./test.db".into()).await?;
-
-        let cfg = ClusterConfig {
+    async fn refresh_all(pool: PgPool) -> anyhow::Result<()> {
+        // let bento_api = MockServer::start();
+        let mgr_db = SQLiteDB::new("./test.db".into()).await?;
+        let cluster = Cluster {
             id: 1,
-            endpoint: String::from("http://localhost:8000"),
-            db_url:  String::from("http://localhost:8000"),
+            client: bonsai_sdk::blocking::Client::from_parts("http://localhost:8080".parse()?, String::from(API_KEY), risc0_zkvm::VERSION)?,
+            db_pool: pool.clone(),
         };
 
-        let cfgs = vec![cfg];
+        let mgr = ClusterManager::from_cluster(cluster, mgr_db.clone());
 
-        let mgr = ClusterManager::new(cfgs, db).await?;
+        let task_def = serde_json::json!({"init": "test"});
+
+        let job_1 = Uuid::new_v4();
+        let job_2 = Uuid::new_v4();
+
+        taskdb::create_job(&pool, &job_1, &task_def, 1, 30, API_KEY).await?;
+
+        mgr_db.new_job(job_2.to_string(), 1, &JobState::Running).await?;
 
         mgr.refresh_all().await?;
+        
+        let jobs = mgr_db.get_cluster_jobs(1).await?;
+        assert_eq!(jobs.len(), 1);
 
-
+        let job = jobs.first().unwrap();
+        assert_eq!(job.id, job_1.to_string());
+        assert_eq!(job.state, JobState::Running);
 
         Ok(())
-
-
     }
 }

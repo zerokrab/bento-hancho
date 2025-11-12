@@ -1,5 +1,5 @@
 [package]
-name = "bento-manager"
+name = "bento-hancho"
 version = "0.1.0"
 edition = "2024"
 
@@ -21,3 +21,4 @@ workflow-common = { git = "https://github.com/boundless-xyz/boundless", tag = "v
 tracing-subscriber = "0.2.25"
 url = "2.5.7"
 futures = "0.3.31"
+httpmock = "0.8.2"

@@ -1,0 +1,249 @@
+use crate::db::{DbError, JobEntry, ManagerDb, SQLiteDB};
+use crate::taskdb_ext;
+use crate::taskdb_ext::TaskDbJob;
+use anyhow::{Context, anyhow};
+use bonsai_sdk::blocking::{SessionId, SnarkId};
+use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use futures::future::try_join_all;
+use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPoolOptions;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use taskdb::JobState;
+use tokio::fs;
+use thiserror::Error;
+
+// TODO: Will need to support multiple priorities...
+const API_KEY: &str = "v1:reserved:1000";
+const DB_MAX_CONNECTIONS: u32 = 10;
+
+pub(crate) type ClusterId = u32;
+
+#[derive(Error, Debug)]
+pub enum ClusterManagerErr {
+    #[error("Unknown cluster ID")]
+    UnknownId,
+    #[error("Database error: {0}")]
+    DbError(DbError),
+}
+
+#[derive(Serialize, Deserialize, sqlx::Type, PartialEq, Debug, Clone)]
+pub enum ClusterState {
+    Online,
+    Offline,
+}
+
+#[derive(Deserialize)]
+pub struct ClusterConfig {
+    id: ClusterId,
+    endpoint: String,
+    db_url: String,
+}
+struct Cluster {
+    id: ClusterId,
+    client: bonsai_sdk::blocking::Client,
+    db_pool: sqlx::PgPool,
+    cfg: ClusterConfig,
+}
+pub struct ClusterManager {
+    clusters: HashMap<ClusterId, Cluster>,
+    db: SQLiteDB,
+}
+
+impl From<DbError> for ClusterManagerErr {
+    fn from(e: DbError) -> Self {
+        ClusterManagerErr::DbError(e)
+    }
+}
+
+pub async fn load_configs(path: PathBuf) -> Result<Vec<ClusterConfig>, anyhow::Error> {
+    let str = fs::read_to_string(&path).await?;
+
+    let cfgs: Vec<ClusterConfig> = serde_json::from_str(&str)?;
+
+    Ok(cfgs)
+}
+
+impl ClusterManager {
+    pub async fn new(
+        cluster_cfgs: Vec<ClusterConfig>,
+        db: SQLiteDB,
+    ) -> Result<Self, anyhow::Error> {
+        let mut map = HashMap::new();
+
+        for cluster in cluster_cfgs {
+            let client = bonsai_sdk::blocking::Client::from_parts(
+                cluster.endpoint.clone(),
+                String::from(API_KEY),
+                risc0_zkvm::VERSION,
+            )?;
+
+            let db_pool = PgPoolOptions::new()
+                .max_connections(DB_MAX_CONNECTIONS)
+                .connect(&cluster.db_url)
+                .await
+                .context("Failed to initialize postgresql pool")?;
+
+            map.insert(
+                cluster.id,
+                Cluster {
+                    id: cluster.id,
+                    client,
+                    db_pool,
+                    cfg: cluster,
+                },
+            );
+        }
+
+        Ok(ClusterManager { clusters: map, db })
+    }
+
+    pub async fn refresh_job_state(&self, cluster_id: ClusterId) -> Result<(), ClusterManagerErr> {
+        let cluster = self
+            .clusters
+            .get(&cluster_id)
+            .ok_or_else(|| ClusterManagerErr::UnknownId)?;
+        let running_jobs =
+            taskdb_ext::get_all_running_jobs(&cluster.db_pool, String::from(API_KEY))
+                .await?;
+
+        let mut running_jobs_map = running_jobs.into_iter()
+            .map(|j| (j.id.clone(), j))
+            .collect::<HashMap<String, TaskDbJob>>();
+
+        let known_jobs = self.db.get_cluster_jobs(cluster_id).await?;
+
+        for kj in &known_jobs {
+            if let Some(rj) = running_jobs_map.get(&kj.id) {
+                if kj.state != rj.state {
+                    self.db.update_job_state(kj.id.clone(), &rj.state).await?; // TODO: Batch db txs
+                    running_jobs_map.remove(&kj.id);
+                }
+            } else {
+                self.db.new_job(kj.id.clone(), cluster_id, &kj.state).await?;
+            }
+        }
+
+        let futures = known_jobs.iter().map(|j| self.db.remove_job(j.id.clone()));
+        try_join_all(futures).await?;
+
+        Ok(())
+    }
+
+    pub async fn refresh_all(&self) -> Result<(), ClusterManagerErr> {
+        let futures = self.clusters.values().map(|c| self.refresh_job_state(c.id));
+        try_join_all(futures).await?;
+
+        Ok(())
+    }
+    async fn select_cluster(&self) -> Result<ClusterId, anyhow::Error> {
+        let futures = self.clusters.iter().map(|(key, cluster)| async move {
+            let jobs = taskdb::get_concurrent_jobs(&cluster.db_pool, API_KEY).await?;
+            Ok::<_, anyhow::Error>((key, jobs))
+        });
+
+        let results = try_join_all(futures).await?;
+
+        let selected_cluster = results.iter().min_by_key(|(_, value)| value);
+
+        if let Some((id, _)) = selected_cluster {
+            Ok(**id)
+        } else {
+            Err(anyhow::anyhow!("Unable to select cluster"))
+        }
+    }
+
+    pub async fn allocate_stark_job(&self, reqs: ProofReq) -> Result<SessionId, anyhow::Error> {
+        let cluster = self.select_cluster().await?;
+
+        let session_id = self
+            .clusters
+            .get(&cluster)
+            .ok_or(anyhow!("Invalid cluster id"))?
+            .client
+            .create_session(reqs.img, reqs.input, reqs.assumptions, reqs.execute_only)?;
+
+        self.db
+            .new_job(session_id.uuid.clone(), cluster, &JobState::Running)
+            .await
+            .context("Failed to insert stark job into db")?;
+
+        Ok(session_id)
+    }
+
+    pub async fn allocate_groth16_job(&self, reqs: SnarkReq) -> Result<SnarkId, anyhow::Error> {
+        let cluster = self.select_cluster().await?;
+
+        let snark_id = self
+            .clusters
+            .get(&cluster)
+            .ok_or(anyhow!("Invalid cluster id"))?
+            .client
+            .create_snark(reqs.session_id)?;
+
+        self.db
+            .new_job(snark_id.uuid.clone(), cluster, &JobState::Running)
+            .await
+            .context("Failed to insert snark job into db")?;
+
+        Ok(snark_id)
+    }
+
+    pub async fn get_stark_status(
+        &self,
+        job_id: String,
+    ) -> Result<SessionStatusRes, anyhow::Error> {
+        let cluster_id = self.db.get_job(job_id.clone()).await?.cluster_id;
+        let cluster = self
+            .clusters
+            .get(&cluster_id)
+            .ok_or(anyhow!("Invalid cluster id"))?;
+        let res = SessionId::new(job_id).status(&cluster.client)?;
+
+        Ok(res)
+    }
+
+    pub async fn get_groth16_status(
+        &self,
+        job_id: String,
+    ) -> Result<SnarkStatusRes, anyhow::Error> {
+        let cluster_id = self.db.get_job(job_id.clone()).await?.cluster_id;
+        let cluster = self
+            .clusters
+            .get(&cluster_id)
+            .ok_or(anyhow!("Invalid cluster id"))?;
+        let res = SnarkId::new(job_id).status(&cluster.client)?;
+
+        Ok(res)
+    }
+}
+
+
+#[cfg(test)]
+mod tests{
+    use sqlx::{PgPool};
+    use super::*;
+
+    #[sqlx::test]
+    async fn refresh_cluster(pool: PgPool) -> anyhow::Result<()>{
+        let db = SQLiteDB::new("./test.db".into()).await?;
+
+        let cfg = ClusterConfig {
+            id: 1,
+            endpoint: String::from("http://localhost:8000"),
+            db_url:  String::from("http://localhost:8000"),
+        };
+
+        let cfgs = vec![cfg];
+
+        let mgr = ClusterManager::new(cfgs, db).await?;
+
+        mgr.refresh_all().await?;
+
+
+
+        Ok(())
+
+
+    }
+}

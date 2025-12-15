@@ -2,17 +2,17 @@ use crate::db::{DbError, ManagerDb, SQLiteDB};
 use crate::taskdb_ext;
 use crate::taskdb_ext::TaskDbJob;
 use anyhow::{Context, anyhow};
+use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use futures::future::try_join_all;
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use sqlx::{PgPool};
 use taskdb::JobState;
 use thiserror::Error;
 use tokio::fs;
-use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 
 // TODO: Will need to support multiple priorities...
 const API_KEY: &str = "v1:reserved:1000";
@@ -44,6 +44,7 @@ struct Cluster {
     id: ClusterId,
     client: bonsai_sdk::non_blocking::Client,
     db_pool: PgPool,
+
 }
 
 pub struct ClusterManager {
@@ -100,15 +101,11 @@ impl ClusterManager {
 
     #[cfg(test)]
     fn from_cluster(cluster: Cluster, db: SQLiteDB) -> ClusterManager {
-
         let mut clusters = HashMap::new();
 
         clusters.insert(cluster.id, cluster);
 
-        ClusterManager {
-            clusters,
-            db
-        }
+        ClusterManager { clusters, db }
     }
 
     pub async fn refresh_job_state(&self, cluster_id: ClusterId) -> Result<(), ClusterManagerErr> {
@@ -116,6 +113,7 @@ impl ClusterManager {
             .clusters
             .get(&cluster_id)
             .ok_or_else(|| ClusterManagerErr::UnknownId)?;
+
         let running_jobs =
             taskdb_ext::get_all_running_jobs(&cluster.db_pool, String::from(API_KEY)).await?;
 
@@ -133,13 +131,13 @@ impl ClusterManager {
                     running_jobs_map.remove(&kj.id);
                 }
             } else {
-                self.db
-                    .remove_job(kj.id.clone())
-                    .await?;
+                self.db.remove_job(kj.id.clone()).await?;
             }
         }
 
-        let futures = running_jobs_map.iter().map(|(_, j) | self.db.new_job(String::from(j.id), cluster_id, &j.state));
+        let futures = running_jobs_map
+            .iter()
+            .map(|(_, j)| self.db.new_job(String::from(j.id), cluster_id, &j.state));
         try_join_all(futures).await?;
 
         Ok(())
@@ -176,7 +174,8 @@ impl ClusterManager {
             .get(&cluster)
             .ok_or(anyhow!("Invalid cluster id"))?
             .client
-            .create_session(reqs.img, reqs.input, reqs.assumptions, reqs.execute_only).await?;
+            .create_session(reqs.img, reqs.input, reqs.assumptions, reqs.execute_only)
+            .await?;
 
         self.db
             .new_job(session_id.uuid.clone(), cluster, &JobState::Running)
@@ -194,7 +193,8 @@ impl ClusterManager {
             .get(&cluster)
             .ok_or(anyhow!("Invalid cluster id"))?
             .client
-            .create_snark(reqs.session_id).await?;
+            .create_snark(reqs.session_id)
+            .await?;
 
         self.db
             .new_job(snark_id.uuid.clone(), cluster, &JobState::Running)
@@ -246,7 +246,11 @@ mod tests {
         let mgr_db = SQLiteDB::new("./test.db".into()).await?;
         let cluster = Cluster {
             id: 1,
-            client: bonsai_sdk::non_blocking::Client::from_parts("http://localhost:8080".parse()?, String::from(API_KEY), risc0_zkvm::VERSION)?,
+            client: bonsai_sdk::non_blocking::Client::from_parts(
+                "http://localhost:8080".parse()?,
+                String::from(API_KEY),
+                risc0_zkvm::VERSION,
+            )?,
             db_pool: pool.clone(),
         };
 
@@ -256,12 +260,18 @@ mod tests {
 
         let job_2 = Uuid::new_v4();
 
-        let stream = taskdb::create_stream(&pool, "exec", 1, 1.0, API_KEY).await.unwrap();
-        let job_1 = taskdb::create_job(&pool, &stream, &task_def, 1, 30, API_KEY).await.unwrap();
-        mgr_db.new_job(job_2.to_string(), 1, &JobState::Running).await?;
+        let stream = taskdb::create_stream(&pool, "exec", 1, 1.0, API_KEY)
+            .await
+            .unwrap();
+        let job_1 = taskdb::create_job(&pool, &stream, &task_def, 1, 30, API_KEY)
+            .await
+            .unwrap();
+        mgr_db
+            .new_job(job_2.to_string(), 1, &JobState::Running)
+            .await?;
 
         mgr.refresh_all().await?;
-        
+
         let jobs = mgr_db.get_cluster_jobs(1).await?;
         assert_eq!(jobs.len(), 1);
 

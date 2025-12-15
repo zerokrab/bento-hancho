@@ -1,5 +1,6 @@
-use crate::cluster_manager::ClusterId;
+use anyhow::Result;
 use axum::async_trait;
+use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -8,6 +9,9 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum DbError {
+    #[error("SQL Migration error")]
+    MigrateErr(#[from] sqlx::migrate::MigrateError),
+
     #[error("SQL error {0}")]
     SqlErr(sqlx::Error),
 
@@ -20,14 +24,14 @@ pub enum DbError {
     #[error("SQL Pool timed out {0}")]
     SqlPoolTimedOut(sqlx::Error),
 
-    #[error("SQL Migration error")]
-    MigrateErr(#[from] sqlx::migrate::MigrateError),
-
-    #[error("Job {0} not found")]
-    JobNotFound(String),
-
-    #[error("Cluster {0} not found")]
-    ClusterNotFound(u32),
+    #[error("No available slots to assign worker")]
+    NoAvailableSlots,
+    //
+    // #[error("Job {0} not found")]
+    // JobNotFound(String),
+    //
+    // #[error("Cluster {0} not found")]
+    // ClusterNotFound(u32),
 }
 
 #[derive(sqlx::FromRow, PartialEq, Debug)]
@@ -55,24 +59,21 @@ impl From<sqlx::Error> for DbError {
     }
 }
 
-#[async_trait]
-pub trait ManagerDb {
-    async fn new_job(
-        &self,
-        job_id: String,
-        cluster_id: ClusterId,
-        state: &JobState,
-    ) -> Result<(), DbError>;
-    async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError>;
-    async fn get_cluster_jobs(&self, cluster_id: ClusterId) -> Result<Vec<JobEntry>, DbError>;
-
-    async fn update_job_state(&self, job_id: String, job_state: &JobState) -> Result<(), DbError>;
-    async fn remove_job(&self, job_id: String) -> Result<(), DbError>;
-}
-
 #[derive(Clone)]
 pub struct SQLiteDB {
     pool: SqlitePool,
+}
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct Worker {
+    pub id: String,
+    pub rest_api: String,
+    pub task_db: String,
+}
+#[derive(sqlx::FromRow, Debug)]
+pub struct Slot {
+    pub id: u32,
+    pub worker_id: Option<String>,
 }
 
 impl SQLiteDB {
@@ -103,95 +104,245 @@ impl SQLiteDB {
     pub async fn from(pool: &SqlitePool) -> Result<SQLiteDB, DbError> {
         Ok(SQLiteDB { pool: pool.clone() })
     }
-}
 
-#[async_trait]
-impl ManagerDb for SQLiteDB {
-    async fn new_job(
+    pub async fn new_worker(
         &self,
-        job_id: String,
-        cluster_id: ClusterId,
-        state: &JobState,
+        worker_id: String,
+        rest_api: String,
+        task_db: String,
     ) -> Result<(), DbError> {
-        sqlx::query("INSERT INTO jobs (id, cluster_id, state) VALUES ($1, $2, $3)")
-            .bind(job_id)
-            .bind(cluster_id)
-            .bind(state)
+        sqlx::query("INSERT INTO workers (id, rest_api, task_db) VALUES ($1, $2, $3)")
+            .bind(worker_id)
+            .bind(rest_api)
+            .bind(task_db)
             .execute(&self.pool)
             .await?;
 
         Ok(())
     }
 
-    async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError> {
-        let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
-            .bind(job_id.clone())
+    pub async fn get_worker(&self, worker_id: String) -> Result<Worker, DbError> {
+        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
+            .bind(worker_id.clone())
             .fetch_optional(&self.pool)
             .await?;
 
-        if let Some(job) = res {
-            Ok(job)
+        if let Some(worker) = res {
+            Ok(worker)
         } else {
-            Err(DbError::JobNotFound(job_id))
+            Err(DbError::SqlErr(sqlx::Error::RowNotFound))
         }
     }
 
-    async fn get_cluster_jobs(&self, cluster_id: ClusterId) -> Result<Vec<JobEntry>, DbError> {
-        let res = sqlx::query_as("SELECT * FROM jobs WHERE cluster_id = $1")
-            .bind(cluster_id)
+    pub async fn init_slots(&self, num_slots: u32) -> Result<(), DbError> {
+        for slot_id in 0..num_slots {
+            let slot: Option<Slot> = sqlx::query_as("SELECT * FROM SLOTS WHERE id = $1")
+                .bind(slot_id)
+                .fetch_optional(&self.pool)
+                .await?;
+
+            // Create slot if it doesn't exist, otherwise do nothing
+            if slot.is_none() {
+                sqlx::query("INSERT INTO SLOTS (id) VALUES ($1)")
+                    .bind(slot_id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub async fn get_slots(&self) -> Result<Vec<Slot>, DbError> {
+        let res: Vec<Slot> = sqlx::query_as("SELECT * FROM SLOTS")
             .fetch_all(&self.pool)
             .await?;
 
         Ok(res)
     }
 
-    async fn update_job_state(&self, job_id: String, job_state: &JobState) -> Result<(), DbError> {
-        let res = sqlx::query("UPDATE jobs SET state = $1 WHERE id = $2")
-            .bind(job_state)
-            .bind(job_id.clone())
-            .execute(&self.pool)
-            .await?;
+    pub async fn assign_slot(&self, worker_id: String) -> Result<u32, DbError> {
+        let res = sqlx::query(
+            r#"
+                UPDATE SLOTS
+                SET worker_id = $1
+                WHERE id = (
+                    SELECT id FROM SLOTS WHERE worker_id IS NULL LIMIT 1
+                )
+                RETURNING id
+                "#,
+        )
+        .bind(worker_id)
+        .fetch_optional(&self.pool)
+        .await?;
 
-        if res.rows_affected() == 0 {
-            return Err(DbError::JobNotFound(job_id));
+        if res.is_none() {
+            Err(DbError::NoAvailableSlots)
+        } else {
+            Ok(res.unwrap().get("id"))
         }
-
-        Ok(())
     }
 
-    async fn remove_job(&self, job_id: String) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM jobs WHERE id = $1")
-            .bind(job_id)
-            .execute(&self.pool)
-            .await?;
-
-        Ok(())
-    }
+    // async fn new_job(
+    //     &self,
+    //     job_id: String,
+    //     cluster_id: ClusterId,
+    //     state: &JobState,
+    // ) -> Result<(), DbError> {
+    //     sqlx::query("INSERT INTO jobs (id, cluster_id, state) VALUES ($1, $2, $3)")
+    //         .bind(job_id)
+    //         .bind(cluster_id)
+    //         .bind(state)
+    //         .execute(&self.pool)
+    //         .await?;
+    //
+    //     Ok(())
+    // }
 }
+
+// #[async_trait]
+// impl ManagerDb for SQLiteDB {
+//
+//
+//     async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError> {
+//         let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
+//             .bind(job_id.clone())
+//             .fetch_optional(&self.pool)
+//             .await?;
+//
+//         if let Some(job) = res {
+//             Ok(job)
+//         } else {
+//             Err(DbError::JobNotFound(job_id))
+//         }
+//     }
+//
+//     async fn get_cluster_jobs(&self, cluster_id: ClusterId) -> Result<Vec<JobEntry>, DbError> {
+//         let res = sqlx::query_as("SELECT * FROM jobs WHERE cluster_id = $1")
+//             .bind(cluster_id)
+//             .fetch_all(&self.pool)
+//             .await?;
+//
+//         Ok(res)
+//     }
+//
+//     async fn update_job_state(&self, job_id: String, job_state: &JobState) -> Result<(), DbError> {
+//         let res = sqlx::query("UPDATE jobs SET state = $1 WHERE id = $2")
+//             .bind(job_state)
+//             .bind(job_id.clone())
+//             .execute(&self.pool)
+//             .await?;
+//
+//         if res.rows_affected() == 0 {
+//             return Err(DbError::JobNotFound(job_id));
+//         }
+//
+//         Ok(())
+//     }
+//
+//     async fn remove_job(&self, job_id: String) -> Result<(), DbError> {
+//         sqlx::query("DELETE FROM jobs WHERE id = $1")
+//             .bind(job_id)
+//             .execute(&self.pool)
+//             .await?;
+//
+//         Ok(())
+//     }
+// }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[sqlx::test]
-    async fn create_job(pool: SqlitePool) {
+    async fn create_worker(pool: SqlitePool) {
         let db = SQLiteDB::from(&pool).await.unwrap();
-        let job_id = String::from("test");
+        let worker_id = String::from("test");
+        db.new_worker(
+            worker_id.clone(),
+            String::from("http://localhost:8080"),
+            String::from("http://localhost:8081"),
+        )
+        .await
+        .unwrap();
 
-        db.new_job(job_id.clone(), 1, &JobState::Running)
-            .await
-            .unwrap();
-
-        let job = db.get_job(job_id.clone()).await.unwrap();
-        assert_eq!(job.state, JobState::Running);
-        assert_eq!(job.cluster_id, 1);
-
-        db.update_job_state(job_id.clone(), &JobState::Done)
-            .await
-            .unwrap();
-
-        let job = db.get_job(job_id).await.unwrap();
-        assert_eq!(job.state, JobState::Done);
-        assert_eq!(job.cluster_id, 1);
+        let worker = db.get_worker(worker_id.clone()).await.unwrap();
+        assert_eq!(worker.id, worker_id);
     }
+
+    #[sqlx::test]
+    async fn init_slots(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+        db.init_slots(4).await.unwrap();
+
+        let slots = db.get_slots().await.unwrap();
+        assert_eq!(slots.len(), 4);
+
+        let mut exp_id = 0;
+        for slot in slots {
+            assert_eq!(slot.worker_id, None);
+            assert_eq!(slot.id, exp_id);
+            exp_id += 1;
+        }
+    }
+
+    #[sqlx::test]
+    async fn assign_slot(pool: SqlitePool) {
+        let worker_id = String::from("test");
+
+        let db = SQLiteDB::from(&pool).await.unwrap();
+        db.init_slots(1).await.unwrap();
+        db.assign_slot(worker_id.clone()).await.unwrap();
+
+        let slots = db.get_slots().await.unwrap();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].worker_id, Some(worker_id));
+    }
+
+    #[sqlx::test]
+    async fn reinit_slots(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+        // First init (empty)
+        db.init_slots(4).await.unwrap();
+
+        let slots = db.get_slots().await.unwrap();
+        assert_eq!(slots.len(), 4);
+
+        // Assign slot to worker
+        let worker_id = String::from("test");
+        let slot_id = db.assign_slot(worker_id.clone()).await.unwrap();
+
+        let slots = db.get_slots().await.unwrap();
+        let slot = slots.get(slot_id as usize).unwrap();
+        assert_eq!(slot.id, slot_id);
+
+        // Re-init and validate
+        db.init_slots(4).await.unwrap();
+
+        let slots = db.get_slots().await.unwrap();
+        let slot = slots.get(slot_id as usize).unwrap();
+        assert_eq!(slot.id, slot_id);
+    }
+
+    // #[sqlx::test]
+    // async fn create_job(pool: SqlitePool) {
+    //     let db = SQLiteDB::from(&pool).await.unwrap();
+    //     let job_id = String::from("test");
+    //
+    //     db.new_job(job_id.clone(), 1, &JobState::Running)
+    //         .await
+    //         .unwrap();
+    //
+    //     let job = db.get_job(job_id.clone()).await.unwrap();
+    //     assert_eq!(job.state, JobState::Running);
+    //     assert_eq!(job.cluster_id, 1);
+    //
+    //     db.update_job_state(job_id.clone(), &JobState::Done)
+    //         .await
+    //         .unwrap();
+    //
+    //     let job = db.get_job(job_id).await.unwrap();
+    //     assert_eq!(job.state, JobState::Done);
+    //     assert_eq!(job.cluster_id, 1);
+    // }
 }

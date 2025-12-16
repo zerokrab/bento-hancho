@@ -207,7 +207,7 @@ impl SQLiteDB {
 
     async fn new_job(&self, job: &JobEntry) -> Result<(), DbError> {
         let res = sqlx::query("SELECT * FROM jobs WHERE id = $1")
-            .bind(job.id.clone())
+            .bind(&job.id)
             .fetch_optional(&self.pool)
             .await?;
 
@@ -216,13 +216,13 @@ impl SQLiteDB {
         }
 
         sqlx::query("INSERT INTO jobs (id, image_id, input_id, exec_only, worker_id, state, last_update, retries) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-            .bind(job.id.clone())
-            .bind(job.image_id.clone())
-            .bind(job.input_id.clone())
+            .bind(&job.id)
+            .bind(&job.image_id)
+            .bind(&job.input_id)
             .bind(job.exec_only)
-            .bind(job.worker_id.clone())
-            .bind(job.state.to_string())
-            .bind(job.last_update.clone())
+            .bind(&job.worker_id)
+            .bind(&job.state)
+            .bind(&job.last_update)
             .bind(job.retries)
             .execute(&self.pool)
             .await?;
@@ -282,9 +282,8 @@ impl SQLiteDB {
         image_id: String,
         input_id: String,
     ) -> Result<i32, DbError> {
-        // TODO: Do we want cycle_count or total_cycles?
         let res: Option<ExecStats> = sqlx::query_as(
-            "SELECT cycle_count FROM exec_stats WHERE image_id = $1 AND input_id = $2",
+            "SELECT * FROM exec_stats WHERE image_id = $1 AND input_id = $2",
         )
         .bind(image_id.clone())
         .bind(input_id.clone())
@@ -312,7 +311,7 @@ impl SQLiteDB {
         )
         .bind(job_id)
         .bind(parent_id)
-        .bind(state.to_string())
+        .bind(state)
         .bind(last_update)
         .execute(&self.pool)
         .await?;
@@ -332,7 +331,7 @@ impl SQLiteDB {
 
     async fn set_retry_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError> {
         let res = sqlx::query("UPDATE job_retries SET state = $1, last_update = $2 WHERE id = $2")
-            .bind(state.to_string())
+            .bind(state)
             .bind(job_id.clone())
             .bind(Utc::now())
             .execute(&self.pool)
@@ -493,7 +492,7 @@ mod tests {
         .unwrap();
 
         db.new_retry_job(
-            job_id1.clone(),
+            job_id2.clone(),
             parent_id.clone(),
             job2_state,
             last_update.clone(),
@@ -518,5 +517,16 @@ mod tests {
         assert_eq!(jobs[0].last_update, last_update);
         assert_eq!(jobs[1].state, JobState::Done);
         assert_ne!(jobs[1].last_update, last_update);
+    }
+
+    #[sqlx::test]
+    async fn test_get_preflight_cycle_count(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+        let image_id = String::from("image-id");
+        let input_id = String::from("input-id");
+        let cycle_count = 123;
+
+        db.new_exec_stats(image_id.clone(), input_id.clone(), cycle_count, 1, 1).await.unwrap();
+        assert_eq!(db.get_preflight_cycle_count(image_id.clone(), input_id.clone()).await.unwrap(), cycle_count);
     }
 }

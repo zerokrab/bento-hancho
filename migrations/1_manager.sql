@@ -15,7 +15,7 @@ CREATE TABLE jobs (
     input_id TEXT NOT NULL, -- Input ID
     exec_only BOOLEAN NOT NULL,
     worker_id TEXT NOT NULL, -- Worker assigned to initial job
-    state TEXT NOT NULL CHECK(state IN ('\"RUNNING\"', '\"SUCCEEDED\"','\"FAILED\"')),
+    state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
     last_update TEXT,
     retries INTEGER NOT NULL
 );
@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS idx_worker ON jobs (worker_id);
 CREATE TABLE job_retries (
     id TEXT NOT NULL PRIMARY KEY, -- Generated UUID
     parent_job TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('\"RUNNING\"', '\"SUCCEEDED\"','\"FAILED\"')),
+    state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
     last_update TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_retry_parent ON job_retries (parent_job);

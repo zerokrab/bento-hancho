@@ -1,6 +1,3 @@
-use crate::cluster_manager::ClusterManager;
-pub use crate::config::Args;
-use crate::db::{ManagerDb, SQLiteDB};
 use anyhow::{Context, Error as AnyhowErr, Result};
 use axum::{
     Json, Router, async_trait,
@@ -14,20 +11,26 @@ use bonsai_sdk::responses::{
     CreateSessRes, ImgUploadRes, ProofReq, ReceiptDownload, SessionStats, SessionStatusRes,
     SnarkReq, SnarkStatusRes, UploadRes,
 };
+use clap::Parser;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
-use sqlx::{SqlitePool, postgres::PgPoolOptions};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::sync::Arc;
-use taskdb::TaskDbErr;
+use taskdb::{JobState, TaskDbErr};
 use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::{
-    ExecutorReq, SnarkReq as WorkflowSnarkReq, TaskType,
+    CompressType, ExecutorReq, SNARK_RETRIES_DEFAULT, SNARK_TIMEOUT_DEFAULT,
+    SnarkReq as WorkflowSnarkReq, TaskType,
     s3::{
-        ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR, PREFLIGHT_JOURNALS_BUCKET_DIR,
-        RECEIPT_BUCKET_DIR, S3Client, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
+        BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
+        PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, S3Client, STARK_BUCKET_DIR,
+        WORK_RECEIPTS_BUCKET_DIR,
     },
 };
+pub(crate) use crate::api::AppState;
+use crate::job_manager::JobManager;
+use crate::worker_manager::WorkerManager;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ErrMsg {
@@ -36,10 +39,7 @@ pub struct ErrMsg {
 }
 impl ErrMsg {
     pub fn new(r#type: &str, msg: &str) -> Self {
-        Self {
-            r#type: r#type.into(),
-            msg: msg.into(),
-        }
+        Self { r#type: r#type.into(), msg: msg.into() }
     }
 }
 impl std::fmt::Display for ErrMsg {
@@ -117,9 +117,6 @@ pub enum AppError {
 
     #[error("internal error")]
     InternalErr(AnyhowErr),
-
-    #[error("Cluster {0} not found")]
-    ClusterNotFound(u32),
 }
 
 impl AppError {
@@ -134,9 +131,8 @@ impl AppError {
             Self::JournalMissing(_) => "JournalMissing",
             Self::DbError(_) => "DbError",
             Self::InternalErr(_) => "InternalErr",
-            Self::ClusterNotFound(_) => "ClusterNotFound",
         }
-        .into()
+            .into()
     }
 }
 
@@ -155,46 +151,14 @@ impl IntoResponse for AppError {
             | Self::ReceiptAlreadyExists(_) => StatusCode::NO_CONTENT,
             Self::ReceiptMissing(_) | Self::JournalMissing(_) => StatusCode::NOT_FOUND,
             Self::InternalErr(_) | Self::DbError(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            AppError::ClusterNotFound(_) => StatusCode::NOT_FOUND,
         };
 
         match self {
-            Self::ImgAlreadyExists(_) => tracing::warn!("api warn, code: {code}, {self:?}"),
+            Self::ImgAlreadyExists(_) => tracing::debug!("Image exists: {code}, {self:?}"),
             _ => tracing::error!("api error, code {code}: {self:?}"),
         }
 
-        (
-            code,
-            Json(ErrMsg {
-                r#type: self.type_str(),
-                msg: self.to_string(),
-            }),
-        )
-            .into_response()
-    }
-}
-
-pub struct AppState {
-    s3_client: S3Client,
-    cluster_manager: ClusterManager,
-}
-
-impl AppState {
-    pub async fn new(args: &Args, cluster_manager: ClusterManager) -> Result<Arc<Self>> {
-        let s3_client = S3Client::from_minio(
-            &args.s3_url,
-            &args.s3_bucket,
-            &args.s3_access_key,
-            &args.s3_secret_key,
-            &args.s3_region,
-        )
-        .await
-        .context("Failed to initialize s3 client / bucket")?;
-
-        Ok(Arc::new(Self {
-            s3_client,
-            cluster_manager,
-        }))
+        (code, Json(ErrMsg { r#type: self.type_str(), msg: self.to_string() })).into_response()
     }
 }
 
@@ -203,7 +167,7 @@ const USER_ID: &str = "default_user";
 // No limit on upload size given API is trusted.
 const MAX_UPLOAD_SIZE: usize = usize::MAX;
 
-const IMAGE_UPLOAD_PATH: &str = "/images/upload/:image_id";
+pub(crate) const IMAGE_UPLOAD_PATH: &str = "/images/upload/:image_id";
 async fn image_upload(
     State(state): State<Arc<AppState>>,
     Path(image_id): Path<String>,
@@ -219,9 +183,7 @@ async fn image_upload(
         return Err(AppError::ImgAlreadyExists(image_id));
     }
 
-    Ok(Json(ImgUploadRes {
-        url: format!("http://{hostname}/images/upload/{image_id}"),
-    }))
+    Ok(Json(ImgUploadRes { url: format!("http://{hostname}/images/upload/{image_id}") }))
 }
 
 async fn image_upload_put(
@@ -239,13 +201,11 @@ async fn image_upload_put(
         return Err(AppError::ImgAlreadyExists(image_id));
     }
 
-    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
-        .await
-        .context("Failed to convert body to bytes")?;
+    let body_bytes =
+        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
 
-    let comp_img_id = compute_image_id(&body_bytes)
-        .context("Failed to compute image id")?
-        .to_string();
+    let comp_img_id =
+        compute_image_id(&body_bytes).context("Failed to compute image id")?.to_string();
     if comp_img_id != image_id {
         return Err(AppError::ImageIdMismatch(image_id, comp_img_id));
     }
@@ -259,7 +219,7 @@ async fn image_upload_put(
     Ok(())
 }
 
-const INPUT_UPLOAD_PATH: &str = "/inputs/upload";
+pub(crate) const INPUT_UPLOAD_PATH: &str = "/inputs/upload";
 async fn input_upload(
     State(state): State<Arc<AppState>>,
     Host(hostname): Host,
@@ -282,7 +242,7 @@ async fn input_upload(
     }))
 }
 
-const INPUT_UPLOAD_PUT_PATH: &str = "/inputs/upload/:input_id";
+pub(crate) const INPUT_UPLOAD_PUT_PATH: &str = "/inputs/upload/:input_id";
 async fn input_upload_put(
     State(state): State<Arc<AppState>>,
     Path(input_id): Path<String>,
@@ -299,9 +259,8 @@ async fn input_upload_put(
     }
 
     // TODO: Support streaming uploads
-    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
-        .await
-        .context("Failed to convert body to bytes")?;
+    let body_bytes =
+        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
     state
         .s3_client
         .write_buf_to_s3(&new_input_key, body_bytes.to_vec())
@@ -311,7 +270,7 @@ async fn input_upload_put(
     Ok(())
 }
 
-const RECEIPT_UPLOAD_PATH: &str = "/receipts/upload";
+pub(crate) const RECEIPT_UPLOAD_PATH: &str = "/receipts/upload";
 async fn receipt_upload(
     State(state): State<Arc<AppState>>,
     Host(hostname): Host,
@@ -333,7 +292,7 @@ async fn receipt_upload(
     }))
 }
 
-const RECEIPT_UPLOAD_PUT_PATH: &str = "/receipts/upload/:receipt_id";
+pub(crate) const RECEIPT_UPLOAD_PUT_PATH: &str = "/receipts/upload/:receipt_id";
 async fn receipt_upload_put(
     State(state): State<Arc<AppState>>,
     Path(receipt_id): Path<String>,
@@ -350,9 +309,8 @@ async fn receipt_upload_put(
     }
 
     // TODO: Support streaming uploads
-    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
-        .await
-        .context("Failed to convert body to bytes")?;
+    let body_bytes =
+        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
     state
         .s3_client
         .write_buf_to_s3(&new_receipt_key, body_bytes.to_vec())
@@ -364,26 +322,24 @@ async fn receipt_upload_put(
 
 // Stark routes
 
-const STARK_PROVING_START_PATH: &str = "/sessions/create";
+pub(crate) const STARK_PROVING_START_PATH: &str = "/sessions/create";
 async fn prove_stark(
     State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
-    // TODO: Handle API key
-    let job_id = state.cluster_manager.allocate_stark_job(start_req).await?;
+    let job_id = state.job_manager.create_stark_job(start_req, api_key).await.context("Failed to create new start job")?;
 
-    Ok(Json(CreateSessRes { uuid: job_id.uuid }))
+    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
 }
 
-const STARK_STATUS_PATH: &str = "/sessions/status/:job_id";
 async fn stark_status(
     State(state): State<Arc<AppState>>,
     Host(hostname): Host,
-    Path(job_id): Path<String>,
+    Path(job_id): Path<Uuid>,
     ExtractApiKey(api_key): ExtractApiKey,
 ) -> Result<Json<SessionStatusRes>, AppError> {
-    let status = state.cluster_manager.get_stark_status(job_id).await?;
+    let status = state.job_manager.get_stark_job_status(job_id).await.context("Failed to get job status")?;
 
     Ok(Json(status))
 }
@@ -429,9 +385,7 @@ async fn receipt_download(
         return Err(AppError::ReceiptMissing(job_id.to_string()));
     }
 
-    Ok(Json(ReceiptDownload {
-        url: format!("http://{hostname}/receipts/stark/receipt/{job_id}"),
-    }))
+    Ok(Json(ReceiptDownload { url: format!("http://{hostname}/receipts/stark/receipt/{job_id}") }))
 }
 
 const GET_JOURNAL_PATH: &str = "/sessions/exec_only_journal/:job_id";
@@ -466,23 +420,43 @@ async fn prove_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
-    let res = state
-        .cluster_manager
-        .allocate_groth16_job(start_req)
-        .await?;
+    let job_id = state.job_manager.create_groth16_job(start_req, api_key).await.context("Failed to create new groth16 job")?;
 
-    Ok(Json(CreateSessRes { uuid: res.uuid }))
+    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
+}
+
+const BLAKE3_GROTH16_START_PATH: &str = "/shrink_bitvm2/create";
+async fn prove_blake3_groth16(
+    State(state): State<Arc<AppState>>,
+    ExtractApiKey(api_key): ExtractApiKey,
+    Json(start_req): Json<SnarkReq>,
+) -> Result<Json<CreateSessRes>, AppError> {
+    let job_id = state.job_manager.create_blake3_groth16_job(start_req, api_key).await.context("Failed to create new blake3_groth16 job")?;
+
+    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
+}
+
+const BLAKE3_GROTH16_STATUS_PATH: &str = "/shrink_bitvm2/status/:job_id";
+async fn blake3_groth16_status(
+    State(state): State<Arc<AppState>>,
+    ExtractApiKey(api_key): ExtractApiKey,
+    Path(job_id): Path<Uuid>,
+    Host(hostname): Host,
+) -> Result<Json<SnarkStatusRes>, AppError> {
+    let status = state.job_manager.get_blake3_groth16_job_status(job_id).await.context("Failed to get job status")?;
+
+    Ok(Json(status))
 }
 
 const SNARK_STATUS_PATH: &str = "/snark/status/:job_id";
 async fn groth16_status(
     State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
-    Path(job_id): Path<String>,
+    Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
-    let res = state.cluster_manager.get_groth16_status(job_id).await?;
-    Ok(Json(res))
+    let status = state.job_manager.get_groth16_job_status(job_id).await.context("Failed to get job status")?;
+    Ok(Json(status))
 }
 
 const GET_GROTH16_PATH: &str = "/receipts/groth16/receipt/:job_id";
@@ -491,6 +465,30 @@ async fn groth16_download(
     Path(job_id): Path<Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{GROTH16_BUCKET_DIR}/{job_id}.bincode");
+    if !state
+        .s3_client
+        .object_exists(&receipt_key)
+        .await
+        .context("Failed to check if object exists")?
+    {
+        return Err(AppError::ReceiptMissing(job_id.to_string()));
+    }
+
+    let receipt = state
+        .s3_client
+        .read_buf_from_s3(&receipt_key)
+        .await
+        .context("Failed to read from object store")?;
+
+    Ok(receipt)
+}
+
+const GET_BLAKE3_GROTH16_PATH: &str = "/receipts/shrink_bitvm2/receipt/:job_id";
+async fn blake3_groth16_download(
+    State(state): State<Arc<AppState>>,
+    Path(job_id): Path<Uuid>,
+) -> Result<Vec<u8>, AppError> {
+    let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{BLAKE3_GROTH16_BUCKET_DIR}/{job_id}.bincode");
     if !state
         .s3_client
         .object_exists(&receipt_key)
@@ -544,14 +542,11 @@ async fn list_work_receipts(
         .await
         .context("Failed to list work receipt objects")?;
 
-    tracing::info!(
-        "Found {} objects in work receipts bucket: {:?}",
-        objects.len(),
-        objects
-    );
+    tracing::info!("Found {} objects in work receipts bucket", objects.len());
     let mut receipts = Vec::new();
 
     for object_key in objects {
+        tracing::debug!("Processing object {}", object_key);
         // Extract the receipt ID from the object key
         // Object keys are in format: "work_receipts/{receipt_id}.bincode"
         if let Some(receipt_id) = object_key.strip_prefix(&format!("{WORK_RECEIPTS_BUCKET_DIR}/"))
@@ -568,10 +563,8 @@ async fn list_work_receipts(
             let metadata_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}_metadata.json");
             if let Ok(metadata_bytes) = state.s3_client.read_buf_from_s3(&metadata_key).await {
                 if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&metadata_bytes) {
-                    povw_log_id = metadata
-                        .get("povw_log_id")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string());
+                    povw_log_id =
+                        metadata.get("povw_log_id").and_then(|v| v.as_str()).map(|s| s.to_string());
                     povw_job_number = metadata
                         .get("povw_job_number")
                         .and_then(|v| v.as_str())
@@ -590,11 +583,7 @@ async fn list_work_receipts(
 
             // Check if there's a corresponding POVW receipt
             let povw_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}_povw.bincode");
-            let has_povw_receipt = state
-                .s3_client
-                .object_exists(&povw_key)
-                .await
-                .unwrap_or(false);
+            let has_povw_receipt = state.s3_client.object_exists(&povw_key).await.unwrap_or(false);
 
             if has_povw_receipt {
                 tracing::debug!("POVW receipt found for: {}", receipt_id);
@@ -655,12 +644,12 @@ async fn list_work_receipts(
 }
 
 // Health check endpoint for Docker Compose
-const HEALTH_PATH: &str = "/health";
+pub(crate) const HEALTH_PATH: &str = "/health";
 async fn health_check() -> StatusCode {
     StatusCode::OK
 }
 
-pub fn app(state: Arc<AppState>) -> Router {
+pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(health_check))
         .route(IMAGE_UPLOAD_PATH, get(image_upload))
@@ -670,55 +659,17 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route(RECEIPT_UPLOAD_PATH, get(receipt_upload))
         .route(RECEIPT_UPLOAD_PUT_PATH, put(receipt_upload_put))
         .route(STARK_PROVING_START_PATH, post(prove_stark))
-        .route(STARK_STATUS_PATH, get(stark_status))
+        .route(SNARK_STATUS_PATH, get(stark_status))
         .route(GET_STARK_PATH, get(stark_download))
         .route(RECEIPT_DOWNLOAD_PATH, get(receipt_download))
         .route(GET_JOURNAL_PATH, get(preflight_journal))
         .route(SNARK_START_PATH, post(prove_groth16))
         .route(SNARK_STATUS_PATH, get(groth16_status))
+        .route(BLAKE3_GROTH16_START_PATH, post(prove_blake3_groth16))
+        .route(BLAKE3_GROTH16_STATUS_PATH, get(blake3_groth16_status))
         .route(GET_GROTH16_PATH, get(groth16_download))
+        .route(GET_BLAKE3_GROTH16_PATH, get(blake3_groth16_download))
         .route(GET_WORK_RECEIPT_PATH, get(get_work_receipt))
         .route(LIST_WORK_RECEIPTS_PATH, get(list_work_receipts))
         .with_state(state)
-}
-
-pub async fn run(args: &Args, cluster_manager: ClusterManager) -> Result<()> {
-    let app_state = AppState::new(args, cluster_manager)
-        .await
-        .context("Failed to initialize AppState")?;
-    let listener = tokio::net::TcpListener::bind(&args.bind_addr)
-        .await
-        .context("Failed to bind a TCP listener")?;
-
-    tracing::info!("REST API listening on: {}", args.bind_addr);
-    axum::serve(listener, self::app(app_state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("REST API service failed")?;
-
-    Ok(())
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install signal handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
 }

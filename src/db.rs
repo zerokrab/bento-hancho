@@ -1,7 +1,7 @@
 use anyhow::Result;
-use axum::async_trait;
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::types::chrono::Utc;
 use std::path::PathBuf;
 use std::str::FromStr;
 use taskdb::JobState;
@@ -26,19 +26,24 @@ pub enum DbError {
 
     #[error("No available slots to assign worker")]
     NoAvailableSlots,
-    //
-    // #[error("Job {0} not found")]
-    // JobNotFound(String),
-    //
-    // #[error("Cluster {0} not found")]
-    // ClusterNotFound(u32),
+
+    #[error("Job {0} not found")]
+    JobNotFound(String),
+
+    #[error("Duplicate job id {0}")]
+    DuplicateJobId(String),
 }
 
 #[derive(sqlx::FromRow, PartialEq, Debug)]
 pub struct JobEntry {
     pub id: String,
-    pub cluster_id: u32,
+    pub image_id: String,
+    pub input_id: String,
+    pub exec_only: bool,
+    pub worker_id: String,
     pub state: JobState,
+    pub last_update: Option<String>,
+    pub retries: u32,
 }
 
 impl From<sqlx::Error> for DbError {
@@ -74,6 +79,23 @@ pub struct Worker {
 pub struct Slot {
     pub id: u32,
     pub worker_id: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct ExecStats {
+    pub image_id: String,
+    pub input_id: String,
+    pub cycle_count: i32,
+    pub segments: i32,
+    pub total_cycles: i32,
+}
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct RetryJobEntry {
+    pub id: String,
+    pub parent_job: String,
+    pub state: JobState,
+    pub last_update: Option<String>,
 }
 
 impl SQLiteDB {
@@ -183,72 +205,146 @@ impl SQLiteDB {
         }
     }
 
-    // async fn new_job(
-    //     &self,
-    //     job_id: String,
-    //     cluster_id: ClusterId,
-    //     state: &JobState,
-    // ) -> Result<(), DbError> {
-    //     sqlx::query("INSERT INTO jobs (id, cluster_id, state) VALUES ($1, $2, $3)")
-    //         .bind(job_id)
-    //         .bind(cluster_id)
-    //         .bind(state)
-    //         .execute(&self.pool)
-    //         .await?;
-    //
-    //     Ok(())
-    // }
-}
+    async fn new_job(&self, job: &JobEntry) -> Result<(), DbError> {
+        let res = sqlx::query("SELECT * FROM jobs WHERE id = $1")
+            .bind(job.id.clone())
+            .fetch_optional(&self.pool)
+            .await?;
 
-// #[async_trait]
-// impl ManagerDb for SQLiteDB {
-//
-//
-//     async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError> {
-//         let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
-//             .bind(job_id.clone())
-//             .fetch_optional(&self.pool)
-//             .await?;
-//
-//         if let Some(job) = res {
-//             Ok(job)
-//         } else {
-//             Err(DbError::JobNotFound(job_id))
-//         }
-//     }
-//
-//     async fn get_cluster_jobs(&self, cluster_id: ClusterId) -> Result<Vec<JobEntry>, DbError> {
-//         let res = sqlx::query_as("SELECT * FROM jobs WHERE cluster_id = $1")
-//             .bind(cluster_id)
-//             .fetch_all(&self.pool)
-//             .await?;
-//
-//         Ok(res)
-//     }
-//
-//     async fn update_job_state(&self, job_id: String, job_state: &JobState) -> Result<(), DbError> {
-//         let res = sqlx::query("UPDATE jobs SET state = $1 WHERE id = $2")
-//             .bind(job_state)
-//             .bind(job_id.clone())
-//             .execute(&self.pool)
-//             .await?;
-//
-//         if res.rows_affected() == 0 {
-//             return Err(DbError::JobNotFound(job_id));
-//         }
-//
-//         Ok(())
-//     }
-//
-//     async fn remove_job(&self, job_id: String) -> Result<(), DbError> {
-//         sqlx::query("DELETE FROM jobs WHERE id = $1")
-//             .bind(job_id)
-//             .execute(&self.pool)
-//             .await?;
-//
-//         Ok(())
-//     }
-// }
+        if res.is_some() {
+            return Err(DbError::DuplicateJobId(job.id.clone()));
+        }
+
+        sqlx::query("INSERT INTO jobs (id, image_id, input_id, exec_only, worker_id, state, last_update, retries) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
+            .bind(job.id.clone())
+            .bind(job.image_id.clone())
+            .bind(job.input_id.clone())
+            .bind(job.exec_only)
+            .bind(job.worker_id.clone())
+            .bind(job.state.to_string())
+            .bind(job.last_update.clone())
+            .bind(job.retries)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError> {
+        let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
+            .bind(job_id.clone())
+            .fetch_optional(&self.pool)
+            .await?;
+
+        if let Some(job) = res {
+            Ok(job)
+        } else {
+            Err(DbError::SqlErr(sqlx::Error::RowNotFound))
+        }
+    }
+
+    async fn set_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError> {
+        let res = sqlx::query("UPDATE jobs SET state = $1 WHERE id = $2")
+            .bind(state)
+            .bind(job_id.clone())
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(DbError::JobNotFound(job_id));
+        }
+
+        Ok(())
+    }
+
+    async fn new_exec_stats(
+        &self,
+        image_id: String,
+        input_id: String,
+        cycle_count: i32,
+        segments: i32,
+        total_cycles: i32,
+    ) -> Result<(), DbError> {
+        sqlx::query("INSERT INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
+            .bind(image_id)
+            .bind(input_id)
+            .bind(cycle_count)
+            .bind(segments)
+            .bind(total_cycles)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    async fn get_preflight_cycle_count(
+        &self,
+        image_id: String,
+        input_id: String,
+    ) -> Result<i32, DbError> {
+        // TODO: Do we want cycle_count or total_cycles?
+        let res: Option<ExecStats> = sqlx::query_as(
+            "SELECT cycle_count FROM exec_stats WHERE image_id = $1 AND input_id = $2",
+        )
+        .bind(image_id.clone())
+        .bind(input_id.clone())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        if let Some(stats) = res {
+            Ok(stats.cycle_count)
+        } else {
+            Err(DbError::JobNotFound(format!(
+                "Image: {image_id}, Input: {input_id}"
+            )))
+        }
+    }
+
+    async fn new_retry_job(
+        &self,
+        job_id: String,
+        parent_id: String,
+        state: JobState,
+        last_update: Option<String>,
+    ) -> Result<(), DbError> {
+        sqlx::query(
+            "INSERT INTO job_retries (id, parent_job, state, last_update) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(job_id)
+        .bind(parent_id)
+        .bind(state.to_string())
+        .bind(last_update)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn get_retry_jobs(&self, parent_id: String) -> Result<Vec<RetryJobEntry>, DbError> {
+        let res: Vec<RetryJobEntry> =
+            sqlx::query_as("SELECT * FROM job_retries WHERE parent_job = $1")
+                .bind(parent_id.clone())
+                .fetch_all(&self.pool)
+                .await?;
+
+        Ok(res)
+    }
+
+    async fn set_retry_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError> {
+        let res = sqlx::query("UPDATE job_retries SET state = $1, last_update = $2 WHERE id = $2")
+            .bind(state.to_string())
+            .bind(job_id.clone())
+            .bind(Utc::now())
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(DbError::JobNotFound(job_id));
+        }
+
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -324,25 +420,103 @@ mod tests {
         assert_eq!(slot.id, slot_id);
     }
 
-    // #[sqlx::test]
-    // async fn create_job(pool: SqlitePool) {
-    //     let db = SQLiteDB::from(&pool).await.unwrap();
-    //     let job_id = String::from("test");
-    //
-    //     db.new_job(job_id.clone(), 1, &JobState::Running)
-    //         .await
-    //         .unwrap();
-    //
-    //     let job = db.get_job(job_id.clone()).await.unwrap();
-    //     assert_eq!(job.state, JobState::Running);
-    //     assert_eq!(job.cluster_id, 1);
-    //
-    //     db.update_job_state(job_id.clone(), &JobState::Done)
-    //         .await
-    //         .unwrap();
-    //
-    //     let job = db.get_job(job_id).await.unwrap();
-    //     assert_eq!(job.state, JobState::Done);
-    //     assert_eq!(job.cluster_id, 1);
-    // }
+    #[sqlx::test]
+    async fn create_job(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+
+        let job = JobEntry {
+            id: String::from("job-id"),
+            image_id: String::from("image-id"),
+            input_id: String::from("input-id"),
+            exec_only: false,
+            worker_id: String::from("worker-id"),
+            state: JobState::Running,
+            last_update: None,
+            retries: 3,
+        };
+
+        db.new_job(&job).await.unwrap();
+
+        let res = db.get_job(job.id.clone()).await.unwrap();
+        assert_eq!(res.image_id, job.image_id);
+        assert_eq!(res.input_id, job.input_id);
+        assert_eq!(res.exec_only, job.exec_only);
+        assert_eq!(res.retries, job.retries);
+        assert_eq!(res.worker_id, job.worker_id);
+        assert_eq!(res.state, job.state);
+        assert_eq!(res.last_update, job.last_update);
+        assert_eq!(res.retries, job.retries);
+    }
+
+    #[sqlx::test]
+    async fn update_job_state(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+
+        let job = JobEntry {
+            id: String::from("job-id"),
+            image_id: String::from("image-id"),
+            input_id: String::from("input-id"),
+            exec_only: false,
+            worker_id: String::from("worker-id"),
+            state: JobState::Running,
+            last_update: None,
+            retries: 3,
+        };
+
+        db.new_job(&job).await.expect("Failed to create job");
+
+        db.set_job_state(job.id.clone(), JobState::Done)
+            .await
+            .unwrap();
+
+        let job = db.get_job(job.id).await.unwrap();
+        assert_eq!(job.state, JobState::Done);
+    }
+
+    #[sqlx::test]
+    async fn new_retry_job(pool: SqlitePool) {
+        let db = SQLiteDB::from(&pool).await.unwrap();
+        let parent_id = String::from("parent-id");
+        let job_id1 = String::from("job-id1");
+        let job_id2 = String::from("job-id2");
+        let job1_state = JobState::Done;
+        let job2_state = JobState::Running;
+        let last_update = Some(String::from("2022-01-01T00:00:00Z"));
+
+        db.new_retry_job(
+            job_id1.clone(),
+            parent_id.clone(),
+            job1_state,
+            last_update.clone(),
+        )
+        .await
+        .unwrap();
+
+        db.new_retry_job(
+            job_id1.clone(),
+            parent_id.clone(),
+            job2_state,
+            last_update.clone(),
+        )
+        .await
+        .unwrap();
+
+        let jobs = db.get_retry_jobs(parent_id.clone()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].state, JobState::Done);
+        assert_eq!(jobs[0].last_update, last_update);
+        assert_eq!(jobs[1].state, JobState::Running);
+        assert_eq!(jobs[1].last_update, last_update);
+
+        db.set_retry_job_state(job_id2.clone(), JobState::Done)
+            .await
+            .unwrap();
+
+        let jobs = db.get_retry_jobs(parent_id.clone()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].state, JobState::Done);
+        assert_eq!(jobs[0].last_update, last_update);
+        assert_eq!(jobs[1].state, JobState::Done);
+        assert_ne!(jobs[1].last_update, last_update);
+    }
 }

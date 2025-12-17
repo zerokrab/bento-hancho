@@ -1,10 +1,10 @@
-use std::sync::Arc;
-use clap::Parser;
 use anyhow::{Context, Result};
-use bento_hancho::{api};
+use bento_hancho::api;
 use bento_hancho::db::SQLiteDB;
 use bento_hancho::job_monitor::JobMonitor;
 use bento_hancho::worker_manager::WorkerManager;
+use clap::Parser;
+use std::sync::Arc;
 
 #[derive(Parser, Debug)]
 #[clap(author, version, about, long_about = None)]
@@ -24,7 +24,11 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
 
-    let db = Arc::new(SQLiteDB::new(&args.db_path).await.context("Failed to initialize database")?);
+    let db = Arc::new(
+        SQLiteDB::new(&args.db_path)
+            .await
+            .context("Failed to initialize database")?,
+    );
 
     let job_monitor = Arc::new(JobMonitor::new(db.clone())?);
 

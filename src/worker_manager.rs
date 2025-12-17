@@ -1,13 +1,17 @@
-pub(crate) use crate::db::{JobEntry, SQLiteDB, Worker};
+use crate::db::SQLiteDB;
+use crate::db::snark_jobs::SnarkJobEntry;
+use crate::db::stark_jobs::StarkJobEntry;
 use crate::job_monitor::JobMonitor;
 use crate::taskdb_ext;
 use anyhow::Context;
 use bonsai_sdk::non_blocking::Client;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use serde::Serialize;
 use sqlx::PgPool;
 use std::sync::Arc;
 use taskdb::JobState;
 use uuid::Uuid;
+use workflow_common::CompressType;
 
 const JOB_STATUS_POLLING_INTERVAL: u64 = 10;
 pub struct WorkerManager {
@@ -15,18 +19,22 @@ pub struct WorkerManager {
     job_monitor: Arc<JobMonitor>,
 }
 
+#[derive(sqlx::FromRow, Debug, Serialize)]
+pub struct Worker {
+    pub id: String,
+    pub rest_api: String,
+    pub task_db: String,
+    pub running_jobs: i32,
+    pub completed_jobs: i32,
+    pub failed_jobs: i32,
+}
+
 impl WorkerManager {
     pub async fn new(
         db: Arc<SQLiteDB>,
         job_monitor: Arc<JobMonitor>,
     ) -> Result<Self, anyhow::Error> {
-        // TODO: Init state on startup
-
-        Ok(Self {
-            db,
-            job_monitor,
-            // worker_state: Arc::new(RwLock::new(HashMap::new())),
-        })
+        Ok(Self { db, job_monitor })
     }
     pub async fn register_worker(
         &self,
@@ -37,7 +45,7 @@ impl WorkerManager {
         self.db
             .new_worker(worker_id.clone(), rest_api_url, taskdb_url.clone())
             .await?;
-        
+
         let db = self.db.clone();
         tokio::spawn(async move {
             let mut interval =
@@ -53,10 +61,10 @@ impl WorkerManager {
                 match update {
                     Ok(update) => {
                         let res = db.update_worker_job_count(worker_id.clone(), update).await;
-                        
+
                         match res {
                             Ok(_) => tracing::debug!("Updated worker {worker_id} job state"),
-                            Err(e) => tracing::error!("Failed to update worker job state: {e}")
+                            Err(e) => tracing::error!("Failed to update worker job state: {e}"),
                         }
                     }
                     Err(e) => tracing::error!(
@@ -80,7 +88,7 @@ impl WorkerManager {
         reqs: ProofReq,
         api_key: String,
     ) -> Result<String, anyhow::Error> {
-        let worker = self.db.allocate_job().await?;
+        let worker = self.db.select_worker().await?;
 
         let client = Client::from_parts(worker.rest_api, api_key, risc0_zkvm::VERSION)?;
 
@@ -94,7 +102,7 @@ impl WorkerManager {
             .await
             .context("Failed to submit job to worker")?;
 
-        let job = JobEntry {
+        let job = StarkJobEntry {
             id: session.uuid.to_string(),
             image_id: reqs.img,
             input_id: reqs.input,
@@ -106,7 +114,7 @@ impl WorkerManager {
         };
 
         self.db
-            .new_job(&job)
+            .new_stark_job(&job, None)
             .await
             .context("Failed to insert job into database")?;
 
@@ -119,16 +127,68 @@ impl WorkerManager {
         &self,
         reqs: SnarkReq,
         api_key: String,
-    ) -> Result<Uuid, anyhow::Error> {
-        todo!()
+    ) -> Result<String, anyhow::Error> {
+        let worker = self.db.select_worker().await?;
+
+        let client = Client::from_parts(worker.rest_api, api_key, risc0_zkvm::VERSION)?;
+
+        let session = client
+            .create_snark(reqs.session_id.clone())
+            .await
+            .context("Failed to submit job to worker")?;
+
+        let job = SnarkJobEntry {
+            id: session.uuid.to_string(),
+            session_id: reqs.session_id.clone(),
+            compression_type: CompressType::Groth16,
+            worker_id: worker.id.clone(),
+            state: JobState::Running,
+            last_update: None,
+            retries: 0,
+        };
+
+        self.db
+            .new_snark_job(&job, None)
+            .await
+            .context("Failed to insert job into database")?;
+
+        self.job_monitor.monitor_job(worker.id, job.id).await;
+
+        Ok(session.uuid)
     }
 
     pub async fn create_blake3_groth16_job(
         &self,
         reqs: SnarkReq,
         api_key: String,
-    ) -> Result<Uuid, anyhow::Error> {
-        todo!()
+    ) -> Result<String, anyhow::Error> {
+        let worker = self.db.select_worker().await?;
+
+        let client = Client::from_parts(worker.rest_api, api_key, risc0_zkvm::VERSION)?;
+
+        let session = client
+            .create_snark(reqs.session_id.clone())
+            .await
+            .context("Failed to submit job to worker")?;
+
+        let job = SnarkJobEntry {
+            id: session.uuid.to_string(),
+            session_id: reqs.session_id.clone(),
+            compression_type: CompressType::Blake3Groth16,
+            worker_id: worker.id.clone(),
+            state: JobState::Running,
+            last_update: None,
+            retries: 0,
+        };
+
+        self.db
+            .new_snark_job(&job, None)
+            .await
+            .context("Failed to insert job into database")?;
+
+        self.job_monitor.monitor_job(worker.id, job.id).await;
+
+        Ok(session.uuid)
     }
 
     pub async fn get_stark_job_status(

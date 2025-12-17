@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::{Deserialize};
+use serde::Deserialize;
 use std::sync::Arc;
 
 #[derive(Debug, Deserialize)]

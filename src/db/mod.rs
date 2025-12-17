@@ -1,11 +1,14 @@
-use crate::taskdb_ext::WorkerJobState;
+use crate::worker_manager::Worker;
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::types::chrono::Utc;
 use std::str::FromStr;
-use serde::Serialize;
 use taskdb::JobState;
 use thiserror::Error;
+
+pub mod snark_jobs;
+pub mod stark_jobs;
+pub mod workers;
 
 #[derive(Error, Debug)]
 pub enum DbError {
@@ -37,18 +40,6 @@ pub enum DbError {
     UnexpectedError(String),
 }
 
-#[derive(sqlx::FromRow, PartialEq, Debug)]
-pub struct JobEntry {
-    pub id: String,
-    pub image_id: String,
-    pub input_id: String,
-    pub exec_only: bool,
-    pub worker_id: String,
-    pub state: JobState,
-    pub last_update: Option<String>,
-    pub retries: u32,
-}
-
 impl From<sqlx::Error> for DbError {
     fn from(e: sqlx::Error) -> Self {
         if let sqlx::Error::Database(ref db_err) = e {
@@ -70,16 +61,6 @@ impl From<sqlx::Error> for DbError {
 #[derive(Clone)]
 pub struct SQLiteDB {
     pool: SqlitePool,
-}
-
-#[derive(sqlx::FromRow, Debug, Serialize)]
-pub struct Worker {
-    pub id: String,
-    pub rest_api: String,
-    pub task_db: String,
-    pub running_jobs: i32,
-    pub completed_jobs: i32,
-    pub failed_jobs: i32,
 }
 
 #[derive(sqlx::FromRow, Debug)]
@@ -128,53 +109,7 @@ impl SQLiteDB {
         Ok(SQLiteDB { pool: pool.clone() })
     }
 
-    pub async fn new_worker(
-        &self,
-        worker_id: String,
-        rest_api: String,
-        task_db: String,
-    ) -> Result<(), DbError> {
-        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(worker_id.clone())
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if res.is_some() {
-            return Err(DbError::WorkerAlreadyExists(worker_id.clone()));
-        }
-
-        sqlx::query("INSERT INTO workers (id, rest_api, task_db) VALUES ($1, $2, $3)")
-            .bind(&worker_id)
-            .bind(rest_api)
-            .bind(task_db)
-            .execute(&self.pool)
-            .await?;
-
-        Ok(())
-    }
-
-    pub async fn get_worker(&self, worker_id: String) -> Result<Worker, DbError> {
-        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(worker_id.clone())
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if let Some(worker) = res {
-            Ok(worker)
-        } else {
-            Err(DbError::SqlErr(sqlx::Error::RowNotFound))
-        }
-    }
-
-    pub async fn get_workers(&self) -> Result<Vec<Worker>, DbError> {
-        let res: Vec<Worker> = sqlx::query_as("SELECT * FROM workers")
-            .fetch_all(&self.pool)
-            .await?;
-
-        Ok(res)
-    }
-
-    pub async fn allocate_job(&self) -> Result<Worker, DbError> {
+    pub async fn select_worker(&self) -> Result<Worker, DbError> {
         let mut tx = self.pool.begin().await?;
 
         let res: Option<Worker> =
@@ -194,60 +129,6 @@ impl SQLiteDB {
             Err(DbError::UnexpectedError(String::from(
                 "No workers in database",
             )))
-        }
-    }
-
-    pub async fn update_worker_job_count(
-        &self,
-        worker_id: String,
-        update: WorkerJobState,
-    ) -> Result<(), DbError> {
-        let res = sqlx::query("UPDATE workers SET running_jobs = running_jobs + $1, completed_jobs = completed_jobs + $2, failed_jobs = failed_jobs + $3 WHERE id = $4")
-            .bind(update.running_jobs)
-            .bind(update.completed_jobs)
-            .bind(update.failed_jobs)
-            .bind(&worker_id)
-            .execute(&self.pool)
-            .await?;
-
-        Ok(())
-    }
-
-    pub(crate) async fn new_job(&self, job: &JobEntry) -> Result<(), DbError> {
-        let res = sqlx::query("SELECT * FROM jobs WHERE id = $1")
-            .bind(&job.id)
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if res.is_some() {
-            return Err(DbError::DuplicateJobId(job.id.clone()));
-        }
-
-        sqlx::query("INSERT INTO jobs (id, image_id, input_id, exec_only, worker_id, state, last_update, retries) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-            .bind(&job.id)
-            .bind(&job.image_id)
-            .bind(&job.input_id)
-            .bind(job.exec_only)
-            .bind(&job.worker_id)
-            .bind(&job.state)
-            .bind(&job.last_update)
-            .bind(job.retries)
-            .execute(&self.pool)
-            .await?;
-
-        Ok(())
-    }
-
-    async fn get_job(&self, job_id: String) -> Result<JobEntry, DbError> {
-        let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
-            .bind(job_id.clone())
-            .fetch_optional(&self.pool)
-            .await?;
-
-        if let Some(job) = res {
-            Ok(job)
-        } else {
-            Err(DbError::SqlErr(sqlx::Error::RowNotFound))
         }
     }
 
@@ -355,6 +236,7 @@ impl SQLiteDB {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::stark_jobs::StarkJobEntry;
 
     #[sqlx::test]
     async fn create_worker(pool: SqlitePool) {
@@ -376,7 +258,7 @@ mod tests {
     async fn create_job(pool: SqlitePool) {
         let db = SQLiteDB::from(&pool).await.unwrap();
 
-        let job = JobEntry {
+        let job = StarkJobEntry {
             id: String::from("job-id"),
             image_id: String::from("image-id"),
             input_id: String::from("input-id"),
@@ -387,7 +269,7 @@ mod tests {
             retries: 3,
         };
 
-        db.new_job(&job).await.unwrap();
+        db.new_stark_job(&job, None).await.unwrap();
 
         let res = db.get_job(job.id.clone()).await.unwrap();
         assert_eq!(res.image_id, job.image_id);
@@ -404,7 +286,7 @@ mod tests {
     async fn update_job_state(pool: SqlitePool) {
         let db = SQLiteDB::from(&pool).await.unwrap();
 
-        let job = JobEntry {
+        let job = StarkJobEntry {
             id: String::from("job-id"),
             image_id: String::from("image-id"),
             input_id: String::from("input-id"),
@@ -415,7 +297,9 @@ mod tests {
             retries: 3,
         };
 
-        db.new_job(&job).await.expect("Failed to create job");
+        db.new_stark_job(&job, None)
+            .await
+            .expect("Failed to create job");
 
         db.set_job_state(job.id.clone(), JobState::Done)
             .await

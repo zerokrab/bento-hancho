@@ -1,18 +1,38 @@
-use taskdb::JobState;
+use std::sync::Arc;
+use clap::Parser;
+use anyhow::{Context, Result};
+use bento_hancho::{api};
+use bento_hancho::db::SQLiteDB;
+use bento_hancho::job_monitor::JobMonitor;
+use bento_hancho::worker_manager::WorkerManager;
 
-fn main() {
-    let status = JobState::Running;
-    println!(
-        "JobState: {:?} {:?} {:?}",
-        JobState::Running,
-        JobState::Done,
-        JobState::Failed
-    );
+#[derive(Parser, Debug)]
+#[clap(author, version, about, long_about = None)]
+struct Args {
+    #[clap(long, default_value = "sqlite::memory:")]
+    db_path: String,
 
-    println!(
-        "JobState.to_string(): {:?} {:?} {:?}",
-        JobState::Running.to_string(),
-        JobState::Done.to_string(),
-        JobState::Failed.to_string()
-    );
+    #[clap(flatten)]
+    api_args: api::Args,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    let args = Args::parse();
+
+    let db = Arc::new(SQLiteDB::new(&args.db_path).await.context("Failed to initialize database")?);
+
+    let job_monitor = Arc::new(JobMonitor::new(db.clone())?);
+
+    let worker_manager = WorkerManager::new(db.clone(), job_monitor.clone()).await?;
+
+    api::run(&args.api_args, worker_manager).await?;
+
+    tracing::info!("Hancho is shutting down....");
+
+    Ok(())
 }

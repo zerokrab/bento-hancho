@@ -1,9 +1,9 @@
+use crate::taskdb_ext::WorkerJobState;
 use anyhow::Result;
-use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::types::chrono::Utc;
-use std::path::PathBuf;
 use std::str::FromStr;
+use serde::Serialize;
 use taskdb::JobState;
 use thiserror::Error;
 
@@ -24,14 +24,17 @@ pub enum DbError {
     #[error("SQL Pool timed out {0}")]
     SqlPoolTimedOut(sqlx::Error),
 
-    #[error("No available slots to assign worker")]
-    NoAvailableSlots,
-
     #[error("Job {0} not found")]
     JobNotFound(String),
 
     #[error("Duplicate job id {0}")]
     DuplicateJobId(String),
+
+    #[error("Worker {0} already exists")]
+    WorkerAlreadyExists(String),
+
+    #[error("Unexpected error: {0}")]
+    UnexpectedError(String),
 }
 
 #[derive(sqlx::FromRow, PartialEq, Debug)]
@@ -69,16 +72,14 @@ pub struct SQLiteDB {
     pool: SqlitePool,
 }
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, Serialize)]
 pub struct Worker {
     pub id: String,
     pub rest_api: String,
     pub task_db: String,
-}
-#[derive(sqlx::FromRow, Debug)]
-pub struct Slot {
-    pub id: u32,
-    pub worker_id: Option<String>,
+    pub running_jobs: i32,
+    pub completed_jobs: i32,
+    pub failed_jobs: i32,
 }
 
 #[derive(sqlx::FromRow, Debug)]
@@ -99,8 +100,8 @@ pub struct RetryJobEntry {
 }
 
 impl SQLiteDB {
-    pub async fn new(db_path: PathBuf) -> Result<SQLiteDB, DbError> {
-        let opts = SqliteConnectOptions::from_str(&db_path.to_string_lossy())?
+    pub async fn new(db_path: &str) -> Result<SQLiteDB, DbError> {
+        let opts = SqliteConnectOptions::from_str(db_path)?
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .create_if_missing(true)
             .busy_timeout(std::time::Duration::from_secs(5));
@@ -133,8 +134,17 @@ impl SQLiteDB {
         rest_api: String,
         task_db: String,
     ) -> Result<(), DbError> {
+        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
+            .bind(worker_id.clone())
+            .fetch_optional(&self.pool)
+            .await?;
+
+        if res.is_some() {
+            return Err(DbError::WorkerAlreadyExists(worker_id.clone()));
+        }
+
         sqlx::query("INSERT INTO workers (id, rest_api, task_db) VALUES ($1, $2, $3)")
-            .bind(worker_id)
+            .bind(&worker_id)
             .bind(rest_api)
             .bind(task_db)
             .execute(&self.pool)
@@ -156,56 +166,54 @@ impl SQLiteDB {
         }
     }
 
-    pub async fn init_slots(&self, num_slots: u32) -> Result<(), DbError> {
-        for slot_id in 0..num_slots {
-            let slot: Option<Slot> = sqlx::query_as("SELECT * FROM SLOTS WHERE id = $1")
-                .bind(slot_id)
-                .fetch_optional(&self.pool)
-                .await?;
-
-            // Create slot if it doesn't exist, otherwise do nothing
-            if slot.is_none() {
-                sqlx::query("INSERT INTO SLOTS (id) VALUES ($1)")
-                    .bind(slot_id)
-                    .execute(&self.pool)
-                    .await?;
-            }
-        }
-
-        Ok(())
-    }
-
-    pub async fn get_slots(&self) -> Result<Vec<Slot>, DbError> {
-        let res: Vec<Slot> = sqlx::query_as("SELECT * FROM SLOTS")
+    pub async fn get_workers(&self) -> Result<Vec<Worker>, DbError> {
+        let res: Vec<Worker> = sqlx::query_as("SELECT * FROM workers")
             .fetch_all(&self.pool)
             .await?;
 
         Ok(res)
     }
 
-    pub async fn assign_slot(&self, worker_id: String) -> Result<u32, DbError> {
-        let res = sqlx::query(
-            r#"
-                UPDATE SLOTS
-                SET worker_id = $1
-                WHERE id = (
-                    SELECT id FROM SLOTS WHERE worker_id IS NULL LIMIT 1
-                )
-                RETURNING id
-                "#,
-        )
-        .bind(worker_id)
-        .fetch_optional(&self.pool)
-        .await?;
+    pub async fn allocate_job(&self) -> Result<Worker, DbError> {
+        let mut tx = self.pool.begin().await?;
 
-        if res.is_none() {
-            Err(DbError::NoAvailableSlots)
+        let res: Option<Worker> =
+            sqlx::query_as("SELECT * FROM workers ORDER BY running_jobs ASC LIMIT 1")
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        if let Some(worker) = res {
+            sqlx::query("UPDATE workers SET running_jobs = running_jobs + 1 WHERE id = $1")
+                .bind(&worker.id)
+                .execute(&mut *tx)
+                .await?;
+
+            tx.commit().await?;
+            Ok(worker)
         } else {
-            Ok(res.unwrap().get("id"))
+            Err(DbError::UnexpectedError(String::from(
+                "No workers in database",
+            )))
         }
     }
 
-    async fn new_job(&self, job: &JobEntry) -> Result<(), DbError> {
+    pub async fn update_worker_job_count(
+        &self,
+        worker_id: String,
+        update: WorkerJobState,
+    ) -> Result<(), DbError> {
+        let res = sqlx::query("UPDATE workers SET running_jobs = running_jobs + $1, completed_jobs = completed_jobs + $2, failed_jobs = failed_jobs + $3 WHERE id = $4")
+            .bind(update.running_jobs)
+            .bind(update.completed_jobs)
+            .bind(update.failed_jobs)
+            .bind(&worker_id)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    pub(crate) async fn new_job(&self, job: &JobEntry) -> Result<(), DbError> {
         let res = sqlx::query("SELECT * FROM jobs WHERE id = $1")
             .bind(&job.id)
             .fetch_optional(&self.pool)
@@ -282,13 +290,12 @@ impl SQLiteDB {
         image_id: String,
         input_id: String,
     ) -> Result<i32, DbError> {
-        let res: Option<ExecStats> = sqlx::query_as(
-            "SELECT * FROM exec_stats WHERE image_id = $1 AND input_id = $2",
-        )
-        .bind(image_id.clone())
-        .bind(input_id.clone())
-        .fetch_optional(&self.pool)
-        .await?;
+        let res: Option<ExecStats> =
+            sqlx::query_as("SELECT * FROM exec_stats WHERE image_id = $1 AND input_id = $2")
+                .bind(image_id.clone())
+                .bind(input_id.clone())
+                .fetch_optional(&self.pool)
+                .await?;
 
         if let Some(stats) = res {
             Ok(stats.cycle_count)
@@ -363,60 +370,6 @@ mod tests {
 
         let worker = db.get_worker(worker_id.clone()).await.unwrap();
         assert_eq!(worker.id, worker_id);
-    }
-
-    #[sqlx::test]
-    async fn init_slots(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
-        db.init_slots(4).await.unwrap();
-
-        let slots = db.get_slots().await.unwrap();
-        assert_eq!(slots.len(), 4);
-
-        let mut exp_id = 0;
-        for slot in slots {
-            assert_eq!(slot.worker_id, None);
-            assert_eq!(slot.id, exp_id);
-            exp_id += 1;
-        }
-    }
-
-    #[sqlx::test]
-    async fn assign_slot(pool: SqlitePool) {
-        let worker_id = String::from("test");
-
-        let db = SQLiteDB::from(&pool).await.unwrap();
-        db.init_slots(1).await.unwrap();
-        db.assign_slot(worker_id.clone()).await.unwrap();
-
-        let slots = db.get_slots().await.unwrap();
-        assert_eq!(slots.len(), 1);
-        assert_eq!(slots[0].worker_id, Some(worker_id));
-    }
-
-    #[sqlx::test]
-    async fn reinit_slots(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
-        // First init (empty)
-        db.init_slots(4).await.unwrap();
-
-        let slots = db.get_slots().await.unwrap();
-        assert_eq!(slots.len(), 4);
-
-        // Assign slot to worker
-        let worker_id = String::from("test");
-        let slot_id = db.assign_slot(worker_id.clone()).await.unwrap();
-
-        let slots = db.get_slots().await.unwrap();
-        let slot = slots.get(slot_id as usize).unwrap();
-        assert_eq!(slot.id, slot_id);
-
-        // Re-init and validate
-        db.init_slots(4).await.unwrap();
-
-        let slots = db.get_slots().await.unwrap();
-        let slot = slots.get(slot_id as usize).unwrap();
-        assert_eq!(slot.id, slot_id);
     }
 
     #[sqlx::test]
@@ -526,7 +479,14 @@ mod tests {
         let input_id = String::from("input-id");
         let cycle_count = 123;
 
-        db.new_exec_stats(image_id.clone(), input_id.clone(), cycle_count, 1, 1).await.unwrap();
-        assert_eq!(db.get_preflight_cycle_count(image_id.clone(), input_id.clone()).await.unwrap(), cycle_count);
+        db.new_exec_stats(image_id.clone(), input_id.clone(), cycle_count, 1, 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            db.get_preflight_cycle_count(image_id.clone(), input_id.clone())
+                .await
+                .unwrap(),
+            cycle_count
+        );
     }
 }

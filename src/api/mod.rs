@@ -1,16 +1,16 @@
-use workflow_common::SNARK_RETRIES_DEFAULT;
-use workflow_common::SNARK_TIMEOUT_DEFAULT;
-use std::sync::Arc;
+use crate::job_monitor::JobMonitor;
+use crate::worker_manager::WorkerManager;
 use anyhow::Context;
 use axum::Router;
 use axum::routing::{get, post, put};
 use clap::Parser;
+use std::sync::Arc;
+use workflow_common::SNARK_RETRIES_DEFAULT;
+use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
-use crate::job_manager::JobManager;
-use crate::worker_manager::WorkerManager;
 
-mod rest_api;
 mod admin_api;
+mod rest_api;
 
 #[derive(Parser, Debug)]
 #[clap(author, version, about, long_about = None)]
@@ -66,7 +66,6 @@ pub struct Args {
 
 pub struct AppState {
     s3_client: S3Client,
-    job_manager: JobManager,
     worker_manager: WorkerManager,
     exec_timeout: i32,
     exec_retries: i32,
@@ -75,7 +74,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn new(args: &Args) -> anyhow::Result<Arc<Self>> {
+    pub async fn new(args: &Args, worker_manager: WorkerManager) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
             &args.s3_url,
             &args.s3_bucket,
@@ -83,16 +82,12 @@ impl AppState {
             &args.s3_secret_key,
             &args.s3_region,
         )
-            .await
-            .context("Failed to initialize s3 client / bucket")?;
-
-        let job_manager = JobManager::new().await?;
-        let worker_manger = WorkerManager::new().await?;
+        .await
+        .context("Failed to initialize s3 client / bucket")?;
 
         Ok(Arc::new(Self {
             s3_client,
-            job_manager,
-            worker_manager: worker_manger,
+            worker_manager,
             exec_timeout: args.exec_timeout,
             exec_retries: args.exec_retries,
             snark_timeout: args.snark_timeout,
@@ -101,8 +96,10 @@ impl AppState {
     }
 }
 
-pub async fn run(args: &Args) -> anyhow::Result<()> {
-    let app_state = AppState::new(args).await.context("Failed to initialize AppState")?;
+pub async fn run(args: &Args, worker_manager: WorkerManager) -> anyhow::Result<()> {
+    let app_state = AppState::new(args, worker_manager)
+        .await
+        .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)
         .await
         .context("Failed to bind a TCP listener")?;
@@ -112,7 +109,7 @@ pub async fn run(args: &Args) -> anyhow::Result<()> {
 
     let router = rest_api_router.nest("/admin", admin_router);
 
-    tracing::info!("REST API listening on: {}", args.bind_addr);
+    tracing::info!("API listening on: {}", args.bind_addr);
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
         .await
@@ -123,7 +120,9 @@ pub async fn run(args: &Args) -> anyhow::Result<()> {
 
 async fn shutdown_signal() {
     let ctrl_c = async {
-        tokio::signal::ctrl_c().await.expect("failed to install Ctrl+C handler");
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
     };
 
     #[cfg(unix)]

@@ -1,3 +1,6 @@
+pub(crate) use crate::api::AppState;
+use crate::job_monitor::JobMonitor;
+use crate::worker_manager::WorkerManager;
 use anyhow::{Context, Error as AnyhowErr, Result};
 use axum::{
     Json, Router, async_trait,
@@ -28,9 +31,6 @@ use workflow_common::{
         WORK_RECEIPTS_BUCKET_DIR,
     },
 };
-pub(crate) use crate::api::AppState;
-use crate::job_manager::JobManager;
-use crate::worker_manager::WorkerManager;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ErrMsg {
@@ -39,7 +39,10 @@ pub struct ErrMsg {
 }
 impl ErrMsg {
     pub fn new(r#type: &str, msg: &str) -> Self {
-        Self { r#type: r#type.into(), msg: msg.into() }
+        Self {
+            r#type: r#type.into(),
+            msg: msg.into(),
+        }
     }
 }
 impl std::fmt::Display for ErrMsg {
@@ -132,7 +135,7 @@ impl AppError {
             Self::DbError(_) => "DbError",
             Self::InternalErr(_) => "InternalErr",
         }
-            .into()
+        .into()
     }
 }
 
@@ -158,7 +161,14 @@ impl IntoResponse for AppError {
             _ => tracing::error!("api error, code {code}: {self:?}"),
         }
 
-        (code, Json(ErrMsg { r#type: self.type_str(), msg: self.to_string() })).into_response()
+        (
+            code,
+            Json(ErrMsg {
+                r#type: self.type_str(),
+                msg: self.to_string(),
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -183,7 +193,9 @@ async fn image_upload(
         return Err(AppError::ImgAlreadyExists(image_id));
     }
 
-    Ok(Json(ImgUploadRes { url: format!("http://{hostname}/images/upload/{image_id}") }))
+    Ok(Json(ImgUploadRes {
+        url: format!("http://{hostname}/images/upload/{image_id}"),
+    }))
 }
 
 async fn image_upload_put(
@@ -201,11 +213,13 @@ async fn image_upload_put(
         return Err(AppError::ImgAlreadyExists(image_id));
     }
 
-    let body_bytes =
-        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
+    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
+        .await
+        .context("Failed to convert body to bytes")?;
 
-    let comp_img_id =
-        compute_image_id(&body_bytes).context("Failed to compute image id")?.to_string();
+    let comp_img_id = compute_image_id(&body_bytes)
+        .context("Failed to compute image id")?
+        .to_string();
     if comp_img_id != image_id {
         return Err(AppError::ImageIdMismatch(image_id, comp_img_id));
     }
@@ -259,8 +273,9 @@ async fn input_upload_put(
     }
 
     // TODO: Support streaming uploads
-    let body_bytes =
-        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
+    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
+        .await
+        .context("Failed to convert body to bytes")?;
     state
         .s3_client
         .write_buf_to_s3(&new_input_key, body_bytes.to_vec())
@@ -309,8 +324,9 @@ async fn receipt_upload_put(
     }
 
     // TODO: Support streaming uploads
-    let body_bytes =
-        to_bytes(body, MAX_UPLOAD_SIZE).await.context("Failed to convert body to bytes")?;
+    let body_bytes = to_bytes(body, MAX_UPLOAD_SIZE)
+        .await
+        .context("Failed to convert body to bytes")?;
     state
         .s3_client
         .write_buf_to_s3(&new_receipt_key, body_bytes.to_vec())
@@ -328,9 +344,15 @@ async fn prove_stark(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
-    let job_id = state.job_manager.create_stark_job(start_req, api_key).await.context("Failed to create new start job")?;
+    let job_id = state
+        .worker_manager
+        .create_stark_job(start_req, api_key)
+        .await
+        .context("Failed to create new start job")?;
 
-    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
+    Ok(Json(CreateSessRes {
+        uuid: job_id.to_string(),
+    }))
 }
 
 async fn stark_status(
@@ -339,7 +361,11 @@ async fn stark_status(
     Path(job_id): Path<Uuid>,
     ExtractApiKey(api_key): ExtractApiKey,
 ) -> Result<Json<SessionStatusRes>, AppError> {
-    let status = state.job_manager.get_stark_job_status(job_id).await.context("Failed to get job status")?;
+    let status = state
+        .worker_manager
+        .get_stark_job_status(job_id)
+        .await
+        .context("Failed to get job status")?;
 
     Ok(Json(status))
 }
@@ -385,7 +411,9 @@ async fn receipt_download(
         return Err(AppError::ReceiptMissing(job_id.to_string()));
     }
 
-    Ok(Json(ReceiptDownload { url: format!("http://{hostname}/receipts/stark/receipt/{job_id}") }))
+    Ok(Json(ReceiptDownload {
+        url: format!("http://{hostname}/receipts/stark/receipt/{job_id}"),
+    }))
 }
 
 const GET_JOURNAL_PATH: &str = "/sessions/exec_only_journal/:job_id";
@@ -420,9 +448,15 @@ async fn prove_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
-    let job_id = state.job_manager.create_groth16_job(start_req, api_key).await.context("Failed to create new groth16 job")?;
+    let job_id = state
+        .worker_manager
+        .create_groth16_job(start_req, api_key)
+        .await
+        .context("Failed to create new groth16 job")?;
 
-    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
+    Ok(Json(CreateSessRes {
+        uuid: job_id.to_string(),
+    }))
 }
 
 const BLAKE3_GROTH16_START_PATH: &str = "/shrink_bitvm2/create";
@@ -431,9 +465,15 @@ async fn prove_blake3_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
-    let job_id = state.job_manager.create_blake3_groth16_job(start_req, api_key).await.context("Failed to create new blake3_groth16 job")?;
+    let job_id = state
+        .worker_manager
+        .create_blake3_groth16_job(start_req, api_key)
+        .await
+        .context("Failed to create new blake3_groth16 job")?;
 
-    Ok(Json(CreateSessRes { uuid: job_id.to_string() }))
+    Ok(Json(CreateSessRes {
+        uuid: job_id.to_string(),
+    }))
 }
 
 const BLAKE3_GROTH16_STATUS_PATH: &str = "/shrink_bitvm2/status/:job_id";
@@ -443,7 +483,11 @@ async fn blake3_groth16_status(
     Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
-    let status = state.job_manager.get_blake3_groth16_job_status(job_id).await.context("Failed to get job status")?;
+    let status = state
+        .worker_manager
+        .get_blake3_groth16_job_status(job_id)
+        .await
+        .context("Failed to get job status")?;
 
     Ok(Json(status))
 }
@@ -455,7 +499,11 @@ async fn groth16_status(
     Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
-    let status = state.job_manager.get_groth16_job_status(job_id).await.context("Failed to get job status")?;
+    let status = state
+        .worker_manager
+        .get_groth16_job_status(job_id)
+        .await
+        .context("Failed to get job status")?;
     Ok(Json(status))
 }
 
@@ -563,8 +611,10 @@ async fn list_work_receipts(
             let metadata_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}_metadata.json");
             if let Ok(metadata_bytes) = state.s3_client.read_buf_from_s3(&metadata_key).await {
                 if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&metadata_bytes) {
-                    povw_log_id =
-                        metadata.get("povw_log_id").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    povw_log_id = metadata
+                        .get("povw_log_id")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
                     povw_job_number = metadata
                         .get("povw_job_number")
                         .and_then(|v| v.as_str())
@@ -583,7 +633,11 @@ async fn list_work_receipts(
 
             // Check if there's a corresponding POVW receipt
             let povw_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}_povw.bincode");
-            let has_povw_receipt = state.s3_client.object_exists(&povw_key).await.unwrap_or(false);
+            let has_povw_receipt = state
+                .s3_client
+                .object_exists(&povw_key)
+                .await
+                .unwrap_or(false);
 
             if has_povw_receipt {
                 tracing::debug!("POVW receipt found for: {}", receipt_id);

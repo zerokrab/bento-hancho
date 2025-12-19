@@ -1,21 +1,19 @@
-use crate::db::SQLiteDB;
-use crate::db::snark_jobs::SnarkJobEntry;
+use crate::db::HanchoDB;
+use crate::db::snark_jobs::{CompressType, SnarkJobEntry};
 use crate::db::stark_jobs::StarkJobEntry;
 use crate::job_monitor::JobMonitor;
 use crate::taskdb_ext;
 use anyhow::Context;
-use bonsai_sdk::non_blocking::Client;
+use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use serde::Serialize;
 use sqlx::PgPool;
 use std::sync::Arc;
 use taskdb::JobState;
-use uuid::Uuid;
-use workflow_common::CompressType;
 
 const JOB_STATUS_POLLING_INTERVAL: u64 = 10;
 pub struct WorkerManager {
-    db: Arc<SQLiteDB>,
+    db: Arc<HanchoDB>,
     job_monitor: Arc<JobMonitor>,
 }
 
@@ -31,7 +29,7 @@ pub struct Worker {
 
 impl WorkerManager {
     pub async fn new(
-        db: Arc<SQLiteDB>,
+        db: Arc<HanchoDB>,
         job_monitor: Arc<JobMonitor>,
     ) -> Result<Self, anyhow::Error> {
         Ok(Self { db, job_monitor })
@@ -114,7 +112,7 @@ impl WorkerManager {
         };
 
         self.db
-            .new_stark_job(&job, None)
+            .new_stark_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -148,7 +146,7 @@ impl WorkerManager {
         };
 
         self.db
-            .new_snark_job(&job, None)
+            .new_snark_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -182,7 +180,7 @@ impl WorkerManager {
         };
 
         self.db
-            .new_snark_job(&job, None)
+            .new_snark_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -191,24 +189,54 @@ impl WorkerManager {
         Ok(session.uuid)
     }
 
+    // TODO: If Done/Failed return cached response instead of querying
     pub async fn get_stark_job_status(
         &self,
-        job_id: Uuid,
+        api_key: &str,
+        job_id: &str,
+        worker_id: &str,
     ) -> Result<SessionStatusRes, anyhow::Error> {
-        todo!()
+        let worker = self
+            .db
+            .get_worker(worker_id)
+            .await
+            .context("Failed to lookup worker in database")?;
+
+        let client = Client::from_parts(worker.rest_api, api_key.to_string(), risc0_zkvm::VERSION)
+            .context("Failed to create bonsai client")?;
+
+        let session = SessionId::new(job_id.to_string());
+
+        let status = session
+            .status(&client)
+            .await
+            .context("Failed to get session status")?;
+
+        Ok(status)
     }
 
     pub async fn get_groth16_job_status(
         &self,
-        job_id: Uuid,
+        api_key: &str,
+        job_id: &str,
+        worker_id: &str,
     ) -> Result<SnarkStatusRes, anyhow::Error> {
-        todo!()
-    }
+        let worker = self
+            .db
+            .get_worker(worker_id)
+            .await
+            .context("Failed to lookup worker in database")?;
 
-    pub async fn get_blake3_groth16_job_status(
-        &self,
-        job_id: Uuid,
-    ) -> Result<SnarkStatusRes, anyhow::Error> {
-        todo!()
+        let client = Client::from_parts(worker.rest_api, api_key.to_string(), risc0_zkvm::VERSION)
+            .context("Failed to create bonsai client")?;
+
+        let session = SnarkId::new(job_id.to_string());
+
+        let status = session
+            .status(&client)
+            .await
+            .context("Failed to get session status")?;
+
+        Ok(status)
     }
 }

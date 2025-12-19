@@ -1,9 +1,8 @@
-use crate::db::{DbError, SQLiteDB};
+use crate::db::{DbError, HanchoDB};
 use crate::taskdb_ext::WorkerJobState;
 use crate::worker_manager::Worker;
-use serde::Serialize;
 
-impl SQLiteDB {
+impl HanchoDB {
     pub async fn new_worker(
         &self,
         worker_id: String,
@@ -29,9 +28,9 @@ impl SQLiteDB {
         Ok(())
     }
 
-    pub async fn get_worker(&self, worker_id: String) -> Result<Worker, DbError> {
+    pub async fn get_worker(&self, worker_id: &str) -> Result<Worker, DbError> {
         let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(worker_id.clone())
+            .bind(&worker_id)
             .fetch_optional(&self.pool)
             .await?;
 
@@ -63,6 +62,33 @@ impl SQLiteDB {
             .execute(&self.pool)
             .await?;
 
+        if res.rows_affected() == 0 {
+            return Err(DbError::WorkerNotFound(worker_id.clone()));
+        }
+
         Ok(())
+    }
+
+    pub async fn select_worker(&self) -> anyhow::Result<Worker, DbError> {
+        let mut tx = self.pool.begin().await?;
+
+        let res: Option<Worker> =
+            sqlx::query_as("SELECT * FROM workers ORDER BY running_jobs ASC LIMIT 1")
+                .fetch_optional(&mut *tx)
+                .await?;
+
+        if let Some(worker) = res {
+            sqlx::query("UPDATE workers SET running_jobs = running_jobs + 1 WHERE id = $1")
+                .bind(&worker.id)
+                .execute(&mut *tx)
+                .await?;
+
+            tx.commit().await?;
+            Ok(worker)
+        } else {
+            Err(DbError::UnexpectedError(String::from(
+                "No workers in database",
+            )))
+        }
     }
 }

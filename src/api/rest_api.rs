@@ -1,7 +1,5 @@
 pub(crate) use crate::api::AppState;
-use crate::job_monitor::JobMonitor;
-use crate::worker_manager::WorkerManager;
-use anyhow::{Context, Error as AnyhowErr, Result};
+use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
     body::{Body, to_bytes},
@@ -11,25 +9,19 @@ use axum::{
     routing::{get, post, put},
 };
 use bonsai_sdk::responses::{
-    CreateSessRes, ImgUploadRes, ProofReq, ReceiptDownload, SessionStats, SessionStatusRes,
-    SnarkReq, SnarkStatusRes, UploadRes,
+    CreateSessRes, ImgUploadRes, ProofReq, ReceiptDownload, SessionStatusRes, SnarkReq,
+    SnarkStatusRes, UploadRes,
 };
-use clap::Parser;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::sync::Arc;
-use taskdb::{JobState, TaskDbErr};
+use taskdb::JobState::{Done, Failed, Running};
+use taskdb::TaskDbErr;
 use thiserror::Error;
 use uuid::Uuid;
-use workflow_common::{
-    CompressType, ExecutorReq, SNARK_RETRIES_DEFAULT, SNARK_TIMEOUT_DEFAULT,
-    SnarkReq as WorkflowSnarkReq, TaskType,
-    s3::{
-        BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
-        PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, S3Client, STARK_BUCKET_DIR,
-        WORK_RECEIPTS_BUCKET_DIR,
-    },
+use workflow_common::s3::{
+    BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
+    PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -361,13 +353,63 @@ async fn stark_status(
     Path(job_id): Path<Uuid>,
     ExtractApiKey(api_key): ExtractApiKey,
 ) -> Result<Json<SessionStatusRes>, AppError> {
+    let job_id = job_id.to_string();
+
+    let job_entry = state
+        .db
+        .get_stark_job(&job_id)
+        .await
+        .context("Failed to lookup job in database")?;
+
     let status = state
         .worker_manager
-        .get_stark_job_status(job_id)
-        .await
-        .context("Failed to get job status")?;
+        .get_stark_job_status(&api_key, &job_id, &job_entry.worker_id)
+        .await?;
 
-    Ok(Json(status))
+    match status.status.as_ref() {
+        "RUNNING" => Ok(Json(status)),
+        "SUCCEEDED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_stark_job_status(&job_id, Done)
+                    .await
+                    .context("Failed to update job status")?;
+
+                let stats = status
+                    .stats
+                    .as_ref()
+                    .context("Stark status missing stats")?;
+                state
+                    .db
+                    .new_exec_stats(
+                        job_entry.image_id,
+                        job_entry.input_id,
+                        stats.cycles as i32,
+                        stats.segments as i32,
+                        stats.total_cycles as i32,
+                    )
+                    .await
+                    .context("Failed to store exec stats")?;
+            }
+
+            Ok(Json(status))
+        }
+        "FAILED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_stark_job_status(&job_id, Failed)
+                    .await
+                    .context("Failed to update job status")?;
+            }
+
+            Ok(Json(status))
+        }
+        status => Err(AppError::InternalErr(anyhow!(
+            "unexpected job status: {status}"
+        ))),
+    }
 }
 
 const GET_STARK_PATH: &str = "/receipts/stark/receipt/:job_id";
@@ -483,13 +525,48 @@ async fn blake3_groth16_status(
     Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
+    let job_id = job_id.to_string();
+
+    let job_entry = state
+        .db
+        .get_snark_job(&job_id)
+        .await
+        .context("Failed to lookup job in database")?;
+
     let status = state
         .worker_manager
-        .get_blake3_groth16_job_status(job_id)
+        .get_groth16_job_status(&api_key, &job_id, &job_entry.worker_id)
         .await
         .context("Failed to get job status")?;
 
-    Ok(Json(status))
+    match status.status.as_ref() {
+        "RUNNING" => Ok(Json(status)),
+        "SUCCEEDED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_snark_job_status(&job_id, Done)
+                    .await
+                    .context("Failed to update job status")?;
+            }
+
+            Ok(Json(status))
+        }
+        "FAILED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_snark_job_status(&job_id, Failed)
+                    .await
+                    .context("Failed to update job status")?;
+            }
+
+            Ok(Json(status))
+        }
+        status => Err(AppError::InternalErr(anyhow!(
+            "unexpected job status: {status}"
+        ))),
+    }
 }
 
 const SNARK_STATUS_PATH: &str = "/snark/status/:job_id";
@@ -499,12 +576,46 @@ async fn groth16_status(
     Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
+    let job_id = job_id.to_string();
+    let job_entry = state
+        .db
+        .get_snark_job(&job_id)
+        .await
+        .context("Failed to lookup job in database")?;
+
     let status = state
         .worker_manager
-        .get_groth16_job_status(job_id)
+        .get_groth16_job_status(&api_key, &job_id, &job_entry.worker_id)
         .await
         .context("Failed to get job status")?;
-    Ok(Json(status))
+    match status.status.as_ref() {
+        "RUNNING" => Ok(Json(status)),
+        "SUCCEEDED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_snark_job_status(&job_id, Done)
+                    .await
+                    .context("Failed to update job status")?;
+            }
+
+            Ok(Json(status))
+        }
+        "FAILED" => {
+            if job_entry.state == Running {
+                state
+                    .db
+                    .update_snark_job_status(&job_id, Failed)
+                    .await
+                    .context("Failed to update job status")?;
+            }
+
+            Ok(Json(status))
+        }
+        status => Err(AppError::InternalErr(anyhow!(
+            "unexpected job status: {status}"
+        ))),
+    }
 }
 
 const GET_GROTH16_PATH: &str = "/receipts/groth16/receipt/:job_id";

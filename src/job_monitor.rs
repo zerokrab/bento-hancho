@@ -1,15 +1,12 @@
-use crate::db::SQLiteDB;
-use bonsai_sdk::responses::SnarkReq;
-use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkStatusRes};
+use crate::db::HanchoDB;
 use std::sync::Arc;
-use uuid::Uuid;
 
 pub struct JobMonitor {
-    db: Arc<SQLiteDB>,
+    db: Arc<HanchoDB>,
 }
 
 impl JobMonitor {
-    pub fn new(db: Arc<SQLiteDB>) -> Result<Self, anyhow::Error> {
+    pub fn new(db: Arc<HanchoDB>) -> Result<Self, anyhow::Error> {
         Ok(Self { db })
     }
 

@@ -1,4 +1,3 @@
-use crate::worker_manager::Worker;
 use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::types::chrono::Utc;
@@ -36,6 +35,9 @@ pub enum DbError {
     #[error("Worker {0} already exists")]
     WorkerAlreadyExists(String),
 
+    #[error("Worker {0} not found")]
+    WorkerNotFound(String),
+
     #[error("Unexpected error: {0}")]
     UnexpectedError(String),
 }
@@ -59,7 +61,7 @@ impl From<sqlx::Error> for DbError {
 }
 
 #[derive(Clone)]
-pub struct SQLiteDB {
+pub struct HanchoDB {
     pool: SqlitePool,
 }
 
@@ -80,8 +82,8 @@ pub struct RetryJobEntry {
     pub last_update: Option<String>,
 }
 
-impl SQLiteDB {
-    pub async fn new(db_path: &str) -> Result<SQLiteDB, DbError> {
+impl HanchoDB {
+    pub async fn new(db_path: &str) -> Result<HanchoDB, DbError> {
         let opts = SqliteConnectOptions::from_str(db_path)?
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .create_if_missing(true)
@@ -102,51 +104,14 @@ impl SQLiteDB {
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 
-        Ok(SQLiteDB { pool })
+        Ok(HanchoDB { pool })
     }
 
-    pub async fn from(pool: &SqlitePool) -> Result<SQLiteDB, DbError> {
-        Ok(SQLiteDB { pool: pool.clone() })
+    pub async fn from(pool: &SqlitePool) -> Result<HanchoDB, DbError> {
+        Ok(HanchoDB { pool: pool.clone() })
     }
 
-    pub async fn select_worker(&self) -> Result<Worker, DbError> {
-        let mut tx = self.pool.begin().await?;
-
-        let res: Option<Worker> =
-            sqlx::query_as("SELECT * FROM workers ORDER BY running_jobs ASC LIMIT 1")
-                .fetch_optional(&mut *tx)
-                .await?;
-
-        if let Some(worker) = res {
-            sqlx::query("UPDATE workers SET running_jobs = running_jobs + 1 WHERE id = $1")
-                .bind(&worker.id)
-                .execute(&mut *tx)
-                .await?;
-
-            tx.commit().await?;
-            Ok(worker)
-        } else {
-            Err(DbError::UnexpectedError(String::from(
-                "No workers in database",
-            )))
-        }
-    }
-
-    async fn set_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError> {
-        let res = sqlx::query("UPDATE jobs SET state = $1 WHERE id = $2")
-            .bind(state)
-            .bind(job_id.clone())
-            .execute(&self.pool)
-            .await?;
-
-        if res.rows_affected() == 0 {
-            return Err(DbError::JobNotFound(job_id));
-        }
-
-        Ok(())
-    }
-
-    async fn new_exec_stats(
+    pub(crate) async fn new_exec_stats(
         &self,
         image_id: String,
         input_id: String,
@@ -240,7 +205,7 @@ mod tests {
 
     #[sqlx::test]
     async fn create_worker(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
+        let db = HanchoDB::from(&pool).await.unwrap();
         let worker_id = String::from("test");
         db.new_worker(
             worker_id.clone(),
@@ -250,13 +215,13 @@ mod tests {
         .await
         .unwrap();
 
-        let worker = db.get_worker(worker_id.clone()).await.unwrap();
+        let worker = db.get_worker(&worker_id).await.unwrap();
         assert_eq!(worker.id, worker_id);
     }
 
     #[sqlx::test]
     async fn create_job(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
+        let db = HanchoDB::from(&pool).await.unwrap();
 
         let job = StarkJobEntry {
             id: String::from("job-id"),
@@ -269,9 +234,9 @@ mod tests {
             retries: 3,
         };
 
-        db.new_stark_job(&job, None).await.unwrap();
+        db.new_stark_job(&job).await.unwrap();
 
-        let res = db.get_job(job.id.clone()).await.unwrap();
+        let res = db.get_stark_job(&job.id).await.unwrap();
         assert_eq!(res.image_id, job.image_id);
         assert_eq!(res.input_id, job.input_id);
         assert_eq!(res.exec_only, job.exec_only);
@@ -284,7 +249,7 @@ mod tests {
 
     #[sqlx::test]
     async fn update_job_state(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
+        let db = HanchoDB::from(&pool).await.unwrap();
 
         let job = StarkJobEntry {
             id: String::from("job-id"),
@@ -297,21 +262,21 @@ mod tests {
             retries: 3,
         };
 
-        db.new_stark_job(&job, None)
+        db.new_stark_job(&job)
             .await
             .expect("Failed to create job");
 
-        db.set_job_state(job.id.clone(), JobState::Done)
+        db.update_stark_job_status(&job.id, JobState::Done)
             .await
             .unwrap();
 
-        let job = db.get_job(job.id).await.unwrap();
+        let job = db.get_stark_job(&job.id).await.unwrap();
         assert_eq!(job.state, JobState::Done);
     }
 
     #[sqlx::test]
     async fn new_retry_job(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
+        let db = HanchoDB::from(&pool).await.unwrap();
         let parent_id = String::from("parent-id");
         let job_id1 = String::from("job-id1");
         let job_id2 = String::from("job-id2");
@@ -358,7 +323,7 @@ mod tests {
 
     #[sqlx::test]
     async fn test_get_preflight_cycle_count(pool: SqlitePool) {
-        let db = SQLiteDB::from(&pool).await.unwrap();
+        let db = HanchoDB::from(&pool).await.unwrap();
         let image_id = String::from("image-id");
         let input_id = String::from("input-id");
         let cycle_count = 123;

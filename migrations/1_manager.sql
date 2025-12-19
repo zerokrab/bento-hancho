@@ -7,12 +7,6 @@ CREATE TABLE workers (
     failed_jobs INTEGER NOT NULL DEFAULT 0
 );
 
--- Maps the job IDs customers see to those that workers create
-CREATE TABLE job_mappings (
-    customer_id TEXT NOT NULL PRIMARY KEY,
-    hancho_ids TEXT NOT NULL,
-);
-
 CREATE TABLE stark_jobs (
     id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by customers
     image_id TEXT NOT NULL, -- Image ID

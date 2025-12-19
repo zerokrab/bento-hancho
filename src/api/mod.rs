@@ -1,8 +1,6 @@
-use crate::job_monitor::JobMonitor;
+use crate::db::HanchoDB;
 use crate::worker_manager::WorkerManager;
 use anyhow::Context;
-use axum::Router;
-use axum::routing::{get, post, put};
 use clap::Parser;
 use std::sync::Arc;
 use workflow_common::SNARK_RETRIES_DEFAULT;
@@ -66,7 +64,8 @@ pub struct Args {
 
 pub struct AppState {
     s3_client: S3Client,
-    worker_manager: WorkerManager,
+    worker_manager: Arc<WorkerManager>,
+    db: Arc<HanchoDB>,
     exec_timeout: i32,
     exec_retries: i32,
     snark_timeout: i32,
@@ -74,7 +73,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub async fn new(args: &Args, worker_manager: WorkerManager) -> anyhow::Result<Arc<Self>> {
+    pub async fn new(
+        args: &Args,
+        worker_manager: Arc<WorkerManager>,
+        db: Arc<HanchoDB>,
+    ) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
             &args.s3_url,
             &args.s3_bucket,
@@ -88,6 +91,7 @@ impl AppState {
         Ok(Arc::new(Self {
             s3_client,
             worker_manager,
+            db,
             exec_timeout: args.exec_timeout,
             exec_retries: args.exec_retries,
             snark_timeout: args.snark_timeout,
@@ -96,8 +100,12 @@ impl AppState {
     }
 }
 
-pub async fn run(args: &Args, worker_manager: WorkerManager) -> anyhow::Result<()> {
-    let app_state = AppState::new(args, worker_manager)
+pub async fn run(
+    args: &Args,
+    worker_manager: Arc<WorkerManager>,
+    db: Arc<HanchoDB>,
+) -> anyhow::Result<()> {
+    let app_state = AppState::new(args, worker_manager, db)
         .await
         .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)

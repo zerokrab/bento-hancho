@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use bento_hancho::api;
-use bento_hancho::db::SQLiteDB;
+use bento_hancho::db::HanchoDB;
 use bento_hancho::job_monitor::JobMonitor;
 use bento_hancho::worker_manager::WorkerManager;
 use clap::Parser;
@@ -25,16 +25,16 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     let db = Arc::new(
-        SQLiteDB::new(&args.db_path)
+        HanchoDB::new(&args.db_path)
             .await
             .context("Failed to initialize database")?,
     );
 
     let job_monitor = Arc::new(JobMonitor::new(db.clone())?);
 
-    let worker_manager = WorkerManager::new(db.clone(), job_monitor.clone()).await?;
+    let worker_manager = Arc::new(WorkerManager::new(db.clone(), job_monitor.clone()).await?);
 
-    api::run(&args.api_args, worker_manager).await?;
+    api::run(&args.api_args, worker_manager, db).await?;
 
     tracing::info!("Hancho is shutting down....");
 

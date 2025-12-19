@@ -1,4 +1,4 @@
-use crate::db::{DbError, SQLiteDB};
+use crate::db::{DbError, HanchoDB};
 use taskdb::JobState;
 
 #[derive(sqlx::FromRow, PartialEq, Debug)]
@@ -13,12 +13,8 @@ pub struct StarkJobEntry {
     pub retries: u32,
 }
 
-impl SQLiteDB {
-    pub(crate) async fn new_stark_job(
-        &self,
-        job: &StarkJobEntry,
-        internal_id: Option<String>,
-    ) -> Result<(), DbError> {
+impl HanchoDB {
+    pub(crate) async fn new_stark_job(&self, job: &StarkJobEntry) -> Result<(), DbError> {
         let res = sqlx::query("SELECT * FROM stark_jobs WHERE id = $1")
             .bind(&job.id)
             .fetch_optional(&self.pool)
@@ -40,30 +36,12 @@ impl SQLiteDB {
             .execute(&self.pool)
             .await?;
 
-        if let Some(internal_id) = internal_id {
-            self.new_job_mapping(&job.id, &internal_id).await?;
-        }
-
         Ok(())
     }
 
-    pub(crate) async fn new_job_mapping(
-        &self,
-        job_id: &str,
-        internal_id: &str,
-    ) -> Result<(), DbError> {
-        sqlx::query("INSERT INTO job_mappings (job_id, internal_id) VALUES ($1, $2)")
-            .bind(job_id)
-            .bind(internal_id)
-            .execute(&self.pool)
-            .await?;
-
-        Ok(())
-    }
-
-    pub(crate) async fn get_job(&self, job_id: String) -> Result<StarkJobEntry, DbError> {
+    pub(crate) async fn get_stark_job(&self, job_id: &str) -> Result<StarkJobEntry, DbError> {
         let res: Option<StarkJobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
-            .bind(job_id.clone())
+            .bind(&job_id)
             .fetch_optional(&self.pool)
             .await?;
 
@@ -72,5 +50,23 @@ impl SQLiteDB {
         } else {
             Err(DbError::SqlErr(sqlx::Error::RowNotFound))
         }
+    }
+
+    pub async fn update_stark_job_status(
+        &self,
+        job_id: &str,
+        state: JobState,
+    ) -> Result<(), DbError> {
+        let res = sqlx::query("UPDATE stark_job SET state = $1 WHERE id = $2")
+            .bind(&state)
+            .bind(job_id)
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(DbError::JobNotFound(job_id.to_string()));
+        }
+
+        Ok(())
     }
 }

@@ -1,7 +1,6 @@
 use crate::db::HanchoDB;
 use crate::db::snark_jobs::{CompressType, SnarkJobEntry};
 use crate::db::stark_jobs::StarkJobEntry;
-use crate::job_monitor::JobMonitor;
 use crate::taskdb_ext;
 use anyhow::Context;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
@@ -14,7 +13,6 @@ use taskdb::JobState;
 const JOB_STATUS_POLLING_INTERVAL: u64 = 10;
 pub struct WorkerManager {
     db: Arc<HanchoDB>,
-    job_monitor: Arc<JobMonitor>,
 }
 
 #[derive(sqlx::FromRow, Debug, Serialize)]
@@ -28,11 +26,8 @@ pub struct Worker {
 }
 
 impl WorkerManager {
-    pub async fn new(
-        db: Arc<HanchoDB>,
-        job_monitor: Arc<JobMonitor>,
-    ) -> Result<Self, anyhow::Error> {
-        Ok(Self { db, job_monitor })
+    pub async fn new(db: Arc<HanchoDB>) -> Result<Self, anyhow::Error> {
+        Ok(Self { db })
     }
     pub async fn register_worker(
         &self,
@@ -116,7 +111,7 @@ impl WorkerManager {
             .await
             .context("Failed to insert job into database")?;
 
-        self.job_monitor.monitor_job(worker.id, job.id).await;
+        // TODO: Start to monitor job
 
         Ok(session.uuid.to_string())
     }
@@ -150,7 +145,7 @@ impl WorkerManager {
             .await
             .context("Failed to insert job into database")?;
 
-        self.job_monitor.monitor_job(worker.id, job.id).await;
+        // TODO: Start to monitor job
 
         Ok(session.uuid)
     }
@@ -184,7 +179,7 @@ impl WorkerManager {
             .await
             .context("Failed to insert job into database")?;
 
-        self.job_monitor.monitor_job(worker.id, job.id).await;
+        // TODO: Start to monitor job
 
         Ok(session.uuid)
     }

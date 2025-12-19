@@ -1,4 +1,0 @@
-[submodule "boundless"]
-	path = boundless
-	url = https://github.com/boundless-xyz/boundless
-	branch = release-1.1

@@ -1,7 +1,0 @@
-[
-  {
-    "id": 1,
-    "endpoint": "http://rest_api:8081",
-    "db_url": "postgres://worker:password@postgres:5432/taskdb"
-  }
-]

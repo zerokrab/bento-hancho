@@ -262,9 +262,7 @@ mod tests {
             retries: 3,
         };
 
-        db.new_stark_job(&job)
-            .await
-            .expect("Failed to create job");
+        db.new_stark_job(&job).await.expect("Failed to create job");
 
         db.update_stark_job_status(&job.id, JobState::Done)
             .await

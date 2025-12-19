@@ -1,7 +1,7 @@
 use crate::db::HanchoDB;
 use crate::worker_manager::WorkerManager;
 use anyhow::Context;
-use clap::Parser;
+use clap::Args;
 use std::sync::Arc;
 use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
@@ -10,20 +10,11 @@ use workflow_common::s3::S3Client;
 mod admin_api;
 mod rest_api;
 
-#[derive(Parser, Debug)]
-#[clap(author, version, about, long_about = None)]
-pub struct Args {
+#[derive(Args, Debug)]
+pub struct ApiArgs {
     /// Bind address for REST api
     #[clap(long, default_value = "0.0.0.0:8081")]
     bind_addr: String,
-
-    /// SQL DB Connection pool connections
-    #[clap(long, default_value_t = 10)]
-    db_max_connections: u32,
-
-    /// taskdb postgres DATABASE_URL
-    #[clap(env)]
-    database_url: String,
 
     /// S3 / Minio bucket
     #[clap(env)]
@@ -74,7 +65,7 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(
-        args: &Args,
+        args: &ApiArgs,
         worker_manager: Arc<WorkerManager>,
         db: Arc<HanchoDB>,
     ) -> anyhow::Result<Arc<Self>> {
@@ -101,7 +92,7 @@ impl AppState {
 }
 
 pub async fn run(
-    args: &Args,
+    args: &ApiArgs,
     worker_manager: Arc<WorkerManager>,
     db: Arc<HanchoDB>,
 ) -> anyhow::Result<()> {

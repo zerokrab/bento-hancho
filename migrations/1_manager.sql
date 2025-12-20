@@ -30,6 +30,7 @@ CREATE TABLE snark_jobs (
     FOREIGN KEY (worker_id) REFERENCES workers(id)
 );
 
+-- Tracks job ids and state for job retries
 CREATE TABLE job_retries (
     id TEXT NOT NULL PRIMARY KEY, -- Generated UUID
     parent_job TEXT NOT NULL,
@@ -38,6 +39,9 @@ CREATE TABLE job_retries (
     FOREIGN KEY (parent_job) REFERENCES jobs(id)
 );
 
+-- Stores cycle counts for (image, input) pairs
+-- Primarily used to estimate completion time for jobs
+-- when monitoring for timeouts.
 CREATE TABLE exec_stats (
     image_id TEXT NOT NULL,
     input_id TEXT NOT NULL,

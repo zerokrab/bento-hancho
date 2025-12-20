@@ -31,15 +31,17 @@ impl WorkerManager {
     }
     pub async fn register_worker(
         &self,
-        worker_id: String,
-        rest_api_url: String,
-        taskdb_url: String,
+        worker_id: &str,
+        rest_api_url: &str,
+        taskdb_url: &str,
     ) -> Result<(), anyhow::Error> {
         self.db
-            .new_worker(worker_id.clone(), rest_api_url, taskdb_url.clone())
+            .new_worker(worker_id, rest_api_url, taskdb_url)
             .await?;
 
         let db = self.db.clone();
+        let worker_id = worker_id.to_string();
+        let taskdb_url = taskdb_url.to_string();
         tokio::spawn(async move {
             let mut interval =
                 tokio::time::interval(std::time::Duration::from_secs(JOB_STATUS_POLLING_INTERVAL));
@@ -53,7 +55,7 @@ impl WorkerManager {
 
                 match update {
                     Ok(update) => {
-                        let res = db.update_worker_job_count(worker_id.clone(), update).await;
+                        let res = db.update_worker_job_count(&worker_id, &update).await;
 
                         match res {
                             Ok(_) => tracing::debug!("Updated worker {worker_id} job state"),

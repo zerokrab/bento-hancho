@@ -22,7 +22,7 @@ async fn register_worker(
 ) -> Result<(), AppError> {
     let _ = state
         .worker_manager
-        .register_worker(worker_info.id, worker_info.rest_api, worker_info.taskdb)
+        .register_worker(&worker_info.id, &worker_info.rest_api, &worker_info.taskdb)
         .await
         .context("Failed to register worker")?;
 

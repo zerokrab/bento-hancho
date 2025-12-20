@@ -30,21 +30,28 @@ impl HanchoDB {
             return Err(DbError::DuplicateJobId(job.id.clone()));
         }
 
-        sqlx::query("INSERT INTO jobs (id, session_id, worker_id, state, last_update, retries) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-            .bind(&job.id)
-            .bind(&job.session_id)
-            .bind(&job.worker_id)
-            .bind(&job.state)
-            .bind(&job.last_update)
-            .bind(job.retries)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            r#"
+                    INSERT INTO snark_jobs
+                        (id, session_id, compression_type, worker_id, state, last_update, retries)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                "#,
+        )
+        .bind(&job.id)
+        .bind(&job.session_id)
+        .bind(&job.compression_type)
+        .bind(&job.worker_id)
+        .bind(&job.state)
+        .bind(&job.last_update)
+        .bind(job.retries)
+        .execute(&self.pool)
+        .await?;
 
         Ok(())
     }
 
     pub async fn get_snark_job(&self, job_id: &str) -> Result<SnarkJobEntry, DbError> {
-        let res: Option<SnarkJobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
+        let res: Option<SnarkJobEntry> = sqlx::query_as("SELECT * FROM snark_jobs WHERE id = $1")
             .bind(&job_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -61,7 +68,7 @@ impl HanchoDB {
         job_id: &str,
         state: JobState,
     ) -> Result<(), DbError> {
-        let res = sqlx::query("UPDATE snark_job SET state = $1 WHERE id = $2")
+        let res = sqlx::query("UPDATE snark_jobs SET state = $1 WHERE id = $2")
             .bind(&state)
             .bind(&job_id)
             .execute(&self.pool)
@@ -70,6 +77,44 @@ impl HanchoDB {
         if res.rows_affected() == 0 {
             return Err(DbError::JobNotFound(job_id.to_string()));
         }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+    use sqlx::SqlitePool;
+
+    #[sqlx::test]
+    async fn create_update_snark_job(pool: SqlitePool) -> Result<()> {
+        let db = HanchoDB::from(&pool).await?;
+        db.new_worker("worker", "http://rest", "postgresql://taskdb")
+            .await?;
+
+        let job_entry = SnarkJobEntry {
+            id: "job_id".to_string(),
+            session_id: "".to_string(),
+            compression_type: CompressType::Groth16,
+            worker_id: "worker".to_string(),
+            state: JobState::Running,
+            last_update: None,
+            retries: 0,
+        };
+
+        db.new_snark_job(&job_entry).await?;
+
+        let res = db.get_snark_job("job_id").await?;
+
+        assert_eq!(job_entry, res);
+
+        db.update_snark_job_status("job_id", JobState::Done).await?;
+
+        let res = db.get_snark_job("job_id").await?;
+
+        assert_eq!(res.state, JobState::Done);
 
         Ok(())
     }

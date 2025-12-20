@@ -363,7 +363,7 @@ async fn stark_status(
 
     let status = state
         .worker_manager
-        .get_stark_job_status(&api_key, &job_id, &job_entry.worker_id)
+        .get_stark_job_status(&api_key, &job_id)
         .await?;
 
     match status.status.as_ref() {
@@ -535,7 +535,7 @@ async fn blake3_groth16_status(
 
     let status = state
         .worker_manager
-        .get_groth16_job_status(&api_key, &job_id, &job_entry.worker_id)
+        .get_groth16_job_status(&api_key, &job_id)
         .await
         .context("Failed to get job status")?;
 
@@ -585,7 +585,7 @@ async fn groth16_status(
 
     let status = state
         .worker_manager
-        .get_groth16_job_status(&api_key, &job_id, &job_entry.worker_id)
+        .get_groth16_job_status(&api_key, &job_id)
         .await
         .context("Failed to get job status")?;
     match status.status.as_ref() {

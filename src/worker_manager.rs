@@ -39,12 +39,21 @@ impl WorkerManager {
             .new_worker(worker_id, rest_api_url, taskdb_url)
             .await?;
 
+        Ok(())
+    }
+
+    pub fn start_worker_monitor(
+        &self,
+        worker_id: &str,
+        taskdb_url: &str,
+        poll_interval: u64,
+    ) -> anyhow::Result<()> {
         let db = self.db.clone();
         let worker_id = worker_id.to_string();
         let taskdb_url = taskdb_url.to_string();
+
         tokio::spawn(async move {
-            let mut interval =
-                tokio::time::interval(std::time::Duration::from_secs(JOB_STATUS_POLLING_INTERVAL));
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(poll_interval));
 
             let taskdb_pool = PgPool::connect(&taskdb_url).await.unwrap();
 
@@ -191,11 +200,12 @@ impl WorkerManager {
         &self,
         api_key: &str,
         job_id: &str,
-        worker_id: &str,
     ) -> Result<SessionStatusRes, anyhow::Error> {
+        let job = self.db.get_stark_job(job_id).await?;
+
         let worker = self
             .db
-            .get_worker(worker_id)
+            .get_worker(&job.worker_id)
             .await
             .context("Failed to lookup worker in database")?;
 
@@ -216,11 +226,12 @@ impl WorkerManager {
         &self,
         api_key: &str,
         job_id: &str,
-        worker_id: &str,
     ) -> Result<SnarkStatusRes, anyhow::Error> {
+        let job = self.db.get_snark_job(job_id).await?;
+
         let worker = self
             .db
-            .get_worker(worker_id)
+            .get_worker(&job.worker_id)
             .await
             .context("Failed to lookup worker in database")?;
 
@@ -235,5 +246,147 @@ impl WorkerManager {
             .context("Failed to get session status")?;
 
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+    use bonsai_sdk::responses::CreateSessRes;
+    use httpmock::Method::{GET, POST};
+    use httpmock::{Mock, MockServer};
+    use sqlx::SqlitePool;
+    use uuid::Uuid;
+
+    fn mock_create_stark<'a>(server: &'a MockServer, job_req: &ProofReq, uuid: String) -> Mock<'a> {
+        server.mock(|when, then| {
+            when.method(POST)
+                .path("/sessions/create")
+                .json_body_obj(job_req);
+            then.status(200).json_body_obj(&CreateSessRes { uuid });
+        })
+    }
+
+    fn mock_get_stark_status<'a>(
+        server: &'a MockServer,
+        uuid: String,
+        status: &SessionStatusRes,
+    ) -> Mock<'a> {
+        server.mock(|when, then| {
+            when.method(GET).path(&format!("/sessions/status/{}", uuid));
+            then.status(200).json_body_obj(&status);
+        })
+    }
+
+    fn mock_create_snark(server: &MockServer, uuid: String) -> Mock {
+        server.mock(|when, then| {
+            when.method(POST).path("/snark/create");
+            then.status(200).json_body_obj(&CreateSessRes { uuid });
+        })
+    }
+
+    fn mock_get_snark_status<'a>(
+        server: &'a MockServer,
+        uuid: String,
+        status: &SnarkStatusRes,
+    ) -> Mock<'a> {
+        server.mock(|when, then| {
+            when.method(GET).path(&format!("/snark/status/{}", uuid));
+            then.status(200).json_body_obj(&status);
+        })
+    }
+
+    #[sqlx::test]
+    async fn register_worker(pool: SqlitePool) -> Result<()> {
+        let db = HanchoDB::from(&pool).await?;
+        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+
+        manager
+            .register_worker("test", "http://localhost:8080", "http://localhost:8081")
+            .await?;
+
+        let worker = db.get_worker("test").await?;
+        assert_eq!(worker.rest_api, "http://localhost:8080");
+        assert_eq!(worker.task_db, "http://localhost:8081");
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_stark_job_status(pool: SqlitePool) -> Result<()> {
+        let db = HanchoDB::from(&pool).await?;
+        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+
+        let mock_server = MockServer::start();
+
+        manager
+            .register_worker("test", &mock_server.base_url(), "http://localhost:8081")
+            .await?;
+
+        let job_req = ProofReq {
+            img: "".to_string(),
+            input: "".to_string(),
+            assumptions: vec![],
+            execute_only: false,
+            exec_cycle_limit: None,
+        };
+
+        let uuid = Uuid::new_v4().to_string();
+
+        let create_res = mock_create_stark(&mock_server, &job_req, uuid.clone());
+
+        manager.create_stark_job(job_req, uuid.clone()).await?;
+        create_res.assert();
+
+        let status = SessionStatusRes {
+            status: "RUNNING".to_string(),
+            receipt_url: None,
+            error_msg: None,
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        };
+
+        let status_res = mock_get_stark_status(&mock_server, uuid.clone(), &status);
+
+        manager.get_stark_job_status("", &uuid).await?;
+        status_res.assert();
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_snark_status(pool: SqlitePool) -> Result<()> {
+        let db = HanchoDB::from(&pool).await?;
+        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+
+        let mock_server = MockServer::start();
+
+        manager
+            .register_worker("test", &mock_server.base_url(), "http://localhost:8081")
+            .await?;
+
+        let job_req = SnarkReq {
+            session_id: "".to_string(),
+        };
+
+        let uuid = Uuid::new_v4().to_string();
+
+        let create_res = mock_create_snark(&mock_server, uuid.clone());
+        manager.create_groth16_job(job_req, uuid.clone()).await?;
+        create_res.assert();
+
+        let status = SnarkStatusRes {
+            status: "RUNNING".to_string(),
+            output: None,
+            error_msg: None,
+        };
+
+        let status_res = mock_get_snark_status(&mock_server, uuid.clone(), &status);
+        manager.get_groth16_job_status("", &uuid).await?;
+        status_res.assert();
+
+        Ok(())
     }
 }

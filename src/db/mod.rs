@@ -107,6 +107,7 @@ impl HanchoDB {
         Ok(HanchoDB { pool })
     }
 
+    #[cfg(test)]
     pub async fn from(pool: &SqlitePool) -> Result<HanchoDB, DbError> {
         Ok(HanchoDB { pool: pool.clone() })
     }

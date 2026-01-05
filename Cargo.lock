@@ -819,7 +819,6 @@ dependencies = [
  "axum",
  "bonsai-sdk",
  "clap",
- "futures",
  "httpmock",
  "prometheus-client",
  "risc0-zkvm",
@@ -831,7 +830,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "url",
  "uuid",
  "workflow-common",
 ]
@@ -1805,21 +1803,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
-name = "futures"
-version = "0.3.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65bc07b1a8bc7c85c5f2e110c476c7389b4554ba72af57d8445ea63a576b0876"
-dependencies = [
- "futures-channel",
- "futures-core",
- "futures-executor",
- "futures-io",
- "futures-sink",
- "futures-task",
- "futures-util",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1898,7 +1881,6 @@ version = "0.3.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9fa08315bb612088cc391249efdc3bc77536f16c91f6cf495e6fbe85b20a4a81"
 dependencies = [
- "futures-channel",
  "futures-core",
  "futures-io",
  "futures-macro",
@@ -5586,7 +5568,7 @@ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 [[package]]
 name = "workflow-common"
 version = "0.1.0"
-source = "git+https://github.com/boundless-xyz/boundless?branch=main#1e3e6b1c26a498e3226b97362e58c0f76a258dc7"
+source = "git+https://github.com/boundless-xyz/boundless?tag=v1.2.0#104aac8126248175d45c54b10cbd605062d73dc6"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",

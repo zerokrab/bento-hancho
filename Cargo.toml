@@ -17,10 +17,8 @@ thiserror = "1.0"
 tokio = "1.48.0"
 tracing = "0.1.41"
 uuid = { version = "1.7", features = ["v4", "serde"] }
-#workflow-common = { git = "https://github.com/boundless-xyz/boundless", tag = "v1.1.2" } TODO: Replace
-workflow-common = { git = "https://github.com/boundless-xyz/boundless", branch = "main" }
+workflow-common = { git = "https://github.com/boundless-xyz/boundless", tag = "v1.2.0" }
+#workflow-common = { git = "https://github.com/boundless-xyz/boundless", branch = "main" }
 tracing-subscriber = "0.2.25"
-url = "2.5.7"
-futures = "0.3.31"
 httpmock = "0.8.2"
 prometheus-client = "0.24.0"

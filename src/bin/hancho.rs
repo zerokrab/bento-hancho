@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bento_hancho::api;
 use bento_hancho::db::HanchoDB;
+use bento_hancho::metrics::Metrics;
 use bento_hancho::worker_manager::WorkerManager;
 use clap::Parser;
 use std::sync::Arc;
@@ -24,6 +25,8 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
 
+    let metrics = Arc::new(Metrics::new());
+
     let db = Arc::new(
         HanchoDB::new(&args.db_path)
             .await
@@ -32,7 +35,7 @@ async fn main() -> Result<()> {
 
     let worker_manager = Arc::new(WorkerManager::new(db.clone()).await?);
 
-    api::run(&args.api_args, worker_manager, db).await?;
+    api::run(&args.api_args, worker_manager, db, metrics.clone()).await?;
 
     tracing::info!("Hancho is shutting down....");
 

@@ -1,6 +1,13 @@
 use crate::db::HanchoDB;
+use crate::metrics::Metrics;
+use crate::metrics::api::RequestLabels;
 use crate::worker_manager::WorkerManager;
 use anyhow::Context;
+use axum::{
+    extract::{MatchedPath, Request, State},
+    middleware::Next,
+    response::Response,
+};
 use clap::Args;
 use std::sync::Arc;
 use workflow_common::SNARK_RETRIES_DEFAULT;
@@ -57,6 +64,7 @@ pub struct AppState {
     s3_client: S3Client,
     worker_manager: Arc<WorkerManager>,
     db: Arc<HanchoDB>,
+    metrics: Arc<Metrics>,
     exec_timeout: i32,
     exec_retries: i32,
     snark_timeout: i32,
@@ -68,6 +76,7 @@ impl AppState {
         args: &ApiArgs,
         worker_manager: Arc<WorkerManager>,
         db: Arc<HanchoDB>,
+        metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
             &args.s3_url,
@@ -83,6 +92,7 @@ impl AppState {
             s3_client,
             worker_manager,
             db,
+            metrics,
             exec_timeout: args.exec_timeout,
             exec_retries: args.exec_retries,
             snark_timeout: args.snark_timeout,
@@ -95,8 +105,9 @@ pub async fn run(
     args: &ApiArgs,
     worker_manager: Arc<WorkerManager>,
     db: Arc<HanchoDB>,
+    metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
-    let app_state = AppState::new(args, worker_manager, db)
+    let app_state = AppState::new(args, worker_manager, db, metrics)
         .await
         .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)
@@ -115,6 +126,46 @@ pub async fn run(
         .context("REST API service failed")?;
 
     Ok(())
+}
+
+pub async fn capture_http_request_metrics(
+    matched_path: Option<MatchedPath>,
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = matched_path
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "unknown".to_owned());
+
+    let method = req.method().to_string();
+
+    let start = std::time::Instant::now();
+
+    let response = next.run(req).await;
+
+    let duration = start.elapsed().as_secs_f64();
+
+    let status = response.status().as_u16();
+
+    state
+        .metrics
+        .api_metrics
+        .http_request_totals
+        .get_or_create(&RequestLabels {
+            method,
+            path,
+            status,
+        })
+        .inc();
+
+    state
+        .metrics
+        .api_metrics
+        .http_request_duration
+        .observe(duration);
+
+    response
 }
 
 async fn shutdown_signal() {

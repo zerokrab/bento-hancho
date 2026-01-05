@@ -300,10 +300,9 @@ mod tests {
     #[sqlx::test]
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
 
-        manager
-            .register_worker("test", "http://localhost:8080", "http://localhost:8081")
+        wm.register_worker("test", "http://localhost:8080", "http://localhost:8081")
             .await?;
 
         let worker = db.get_worker("test").await?;
@@ -314,14 +313,13 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn get_stark_job_status(pool: SqlitePool) -> Result<()> {
+    async fn get_stark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
 
         let mock_server = MockServer::start();
 
-        manager
-            .register_worker("test", &mock_server.base_url(), "http://localhost:8081")
+        wm.register_worker("test", &mock_server.base_url(), "http://localhost:8081")
             .await?;
 
         let job_req = ProofReq {
@@ -336,7 +334,7 @@ mod tests {
 
         let create_res = mock_create_stark(&mock_server, &job_req, uuid.clone());
 
-        manager.create_stark_job(job_req, uuid.clone()).await?;
+        wm.create_stark_job(job_req, uuid.clone()).await?;
         create_res.assert();
 
         let status = SessionStatusRes {
@@ -350,7 +348,7 @@ mod tests {
 
         let status_res = mock_get_stark_status(&mock_server, uuid.clone(), &status);
 
-        manager.get_stark_job_status("", &uuid).await?;
+        wm.get_stark_job_status("", &uuid).await?;
         status_res.assert();
 
         Ok(())
@@ -359,12 +357,11 @@ mod tests {
     #[sqlx::test]
     async fn get_snark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let manager = WorkerManager::new(Arc::new(db.clone())).await?;
+        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
 
         let mock_server = MockServer::start();
 
-        manager
-            .register_worker("test", &mock_server.base_url(), "http://localhost:8081")
+        wm.register_worker("test", &mock_server.base_url(), "http://localhost:8081")
             .await?;
 
         let job_req = SnarkReq {
@@ -374,7 +371,7 @@ mod tests {
         let uuid = Uuid::new_v4().to_string();
 
         let create_res = mock_create_snark(&mock_server, uuid.clone());
-        manager.create_groth16_job(job_req, uuid.clone()).await?;
+        wm.create_groth16_job(job_req, uuid.clone()).await?;
         create_res.assert();
 
         let status = SnarkStatusRes {
@@ -384,7 +381,7 @@ mod tests {
         };
 
         let status_res = mock_get_snark_status(&mock_server, uuid.clone(), &status);
-        manager.get_groth16_job_status("", &uuid).await?;
+        wm.get_groth16_job_status("", &uuid).await?;
         status_res.assert();
 
         Ok(())

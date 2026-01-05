@@ -1,9 +1,10 @@
+use crate::api::capture_http_request_metrics;
 use crate::api::rest_api::{AppError, AppState};
 use crate::worker_manager::Worker;
 use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::routing::{get, put};
-use axum::{Json, Router};
+use axum::{Json, Router, middleware};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ async fn register_worker(
     State(state): State<Arc<AppState>>,
     Json(worker_info): Json<WorkerInfo>,
 ) -> Result<(), AppError> {
-    let _ = state
+    state
         .worker_manager
         .register_worker(&worker_info.id, &worker_info.rest_api, &worker_info.taskdb)
         .await
@@ -43,5 +44,9 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(WORKER_REGISTER_PATH, put(register_worker))
         .route(WORKER_STATUS_PATH, get(get_worker_statuses))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            capture_http_request_metrics,
+        ))
         .with_state(state)
 }

@@ -1,10 +1,12 @@
 pub(crate) use crate::api::AppState;
+use crate::api::capture_http_request_metrics;
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
     body::{Body, to_bytes},
     extract::{FromRequestParts, Host, Path, State},
     http::{StatusCode, request::Parts},
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -12,6 +14,7 @@ use bonsai_sdk::responses::{
     CreateSessRes, ImgUploadRes, ProofReq, ReceiptDownload, SessionStatusRes, SnarkReq,
     SnarkStatusRes, UploadRes,
 };
+use prometheus_client::encoding::text::encode;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -814,6 +817,15 @@ async fn health_check() -> StatusCode {
     StatusCode::OK
 }
 
+pub(crate) const GET_METRICS_PATH: &str = "/metrics";
+async fn get_metrics(State(state): State<Arc<AppState>>) -> Result<String, AppError> {
+    let mut buffer = String::new();
+
+    encode(&mut buffer, &state.metrics.registry).unwrap();
+
+    Ok(buffer)
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(health_check))
@@ -836,5 +848,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(GET_BLAKE3_GROTH16_PATH, get(blake3_groth16_download))
         .route(GET_WORK_RECEIPT_PATH, get(get_work_receipt))
         .route(LIST_WORK_RECEIPTS_PATH, get(list_work_receipts))
+        .route(GET_METRICS_PATH, get(get_metrics))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            capture_http_request_metrics,
+        ))
         .with_state(state)
 }

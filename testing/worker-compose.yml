@@ -13,7 +13,7 @@ x-agent-common: &agent-common
   runtime: nvidia
   build:
     context: .
-    dockerfile: ${AGENT_DOCKERFILE:-dockerfiles/agent.prebuilt.dockerfile}
+    dockerfile: ${AGENT_DOCKERFILE:-agent.prebuilt.dockerfile}
     args:
       BINARY_URL: ${BENTO_BINARY_URL:-https://github.com/boundless-xyz/boundless/releases/download/bento-v1.2.0/bento-bundle-linux-amd64.tar.gz}
       BLAKE3_GROTH16_ARTIFACTS_URL: ${BLAKE3_GROTH16_ARTIFACTS_URL:-https://staging-signal-artifacts.beboundless.xyz/v3/proving/blake3_groth16_artifacts.tar.xz}
@@ -49,7 +49,7 @@ services:
   rest_api:
     build:
       context: .
-      dockerfile: ${REST_API_DOCKERFILE:-dockerfiles/rest_api.prebuilt.dockerfile}
+      dockerfile: ${REST_API_DOCKERFILE:-rest_api.prebuilt.dockerfile}
       args:
         BINARY_URL: ${BENTO_BINARY_URL:-https://github.com/boundless-xyz/boundless/releases/download/bento-v1.2.0/bento-bundle-linux-amd64.tar.gz}
     restart: always
@@ -60,7 +60,7 @@ services:
       <<: *base-environment
 
     ports:
-      - "${REST_API_PORT}:8081"
+      - "${REST_API_PORT:-8081}:8081"
 
   aux_agent:
     <<: *agent-common

@@ -350,6 +350,7 @@ async fn prove_stark(
     }))
 }
 
+const STARK_STATUS_PATH: &str = "/sessions/status/:job_id";
 async fn stark_status(
     State(state): State<Arc<AppState>>,
     Host(hostname): Host,
@@ -836,7 +837,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(RECEIPT_UPLOAD_PATH, get(receipt_upload))
         .route(RECEIPT_UPLOAD_PUT_PATH, put(receipt_upload_put))
         .route(STARK_PROVING_START_PATH, post(prove_stark))
-        .route(SNARK_STATUS_PATH, get(stark_status))
+        .route(STARK_STATUS_PATH, get(stark_status))
         .route(GET_STARK_PATH, get(stark_download))
         .route(RECEIPT_DOWNLOAD_PATH, get(receipt_download))
         .route(GET_JOURNAL_PATH, get(preflight_journal))

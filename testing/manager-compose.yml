@@ -15,4 +15,9 @@ services:
     hostname: hancho
     build:
       context: ..
+    environment:
+      S3_URL: http://${MINIO_HOST:-minio}:9000
+      S3_BUCKET: ${MINIO_BUCKET:-workflow}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-admin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASS:-password}
     command: --db-path /hancho.db

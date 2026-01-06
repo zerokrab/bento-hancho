@@ -16,6 +16,6 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim AS runtime
 
-COPY --from=builder /build/target/release/bento-hancho /app/bento-hancho
+COPY --from=builder /build/target/release/hancho /app/hancho
 
-ENTRYPOINT ["/app/bento-hancho"]
+ENTRYPOINT ["/app/hancho"]

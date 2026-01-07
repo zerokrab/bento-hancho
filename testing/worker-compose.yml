@@ -1,10 +1,10 @@
 x-base-environment: &base-environment
-  DATABASE_URL: postgresql://${POSTGRES_USER:-worker}:${POSTGRES_PASSWORD:-password}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-taskdb}
-  REDIS_URL: redis://${VALKEY_HOST:-valkey}:6379
-  S3_URL: http://${MINIO_HOST:-minio}:9000
-  S3_BUCKET: ${MINIO_BUCKET:-workflow}
-  S3_ACCESS_KEY: ${MINIO_ROOT_USER:-admin}
-  S3_SECRET_KEY: ${MINIO_ROOT_PASS:-password}
+  DATABASE_URL: postgresql://worker:password@${WORKER_NAME}-postgres:${POSTGRES_PORT:-5432}/taskdb
+  REDIS_URL: redis://${WORKER_NAME}-valkey:6379
+  S3_URL: http://minio:9000
+  S3_BUCKET: workflow
+  S3_ACCESS_KEY: admin
+  S3_SECRET_KEY: password
   RUST_LOG: ${RUST_LOG:-info}
   RISC0_HOME: /usr/local/risc0
   RUST_BACKTRACE: 1
@@ -24,20 +24,26 @@ x-agent-common: &agent-common
     - postgres
     - valkey
     - rest_api
+  networks:
+    - hancho-test-net
   environment:
     <<: *base-environment
 
 services:
   valkey:
-    hostname: ${VALKEY_HOST:-valkey}
+    hostname: "${WORKER_NAME}-valkey"
     image: valkey/valkey:9.0
     restart: always
+    networks:
+      - hancho-test-net
     command: valkey-server --maxmemory-policy allkeys-lru --save 900 1 --appendonly yes
 
   postgres:
-    hostname: ${POSTGRES_HOST:-postgres}
+    hostname: "${WORKER_NAME}-postgres"
     image: postgres:16.3-bullseye
     restart: always
+    networks:
+      - hancho-test-net
     ports:
       - "${POSTGRES_PORT:-5432}:${POSTGRES_PORT:-5432}"
     environment:
@@ -55,27 +61,42 @@ services:
     restart: always
     depends_on:
       - postgres
-
     environment:
       <<: *base-environment
-
+    hostname: "${WORKER_NAME}-rest_api"
     ports:
       - "${REST_API_PORT:-8081}:8081"
+    networks:
+      - hancho-test-net
 
   aux_agent:
     <<: *agent-common
+    hostname: "${WORKER_NAME}-aux_agent"
     environment:
       <<: *base-environment
-
     entrypoint: /app/agent -t aux --monitor-requeue --redis-ttl ${REDIS_TTL:-57600}
 
   exec_agent:
     <<: *agent-common
+    hostname: "${WORKER_NAME}-exec_agent"
     environment:
       <<: *base-environment
       RISC0_KECCAK_PO2: ${RISC0_KECCAK_PO2:-17}
-    entrypoint: /app/agent -t exec --segment-po2 ${SEGMENT_SIZE:-21} --redis-ttl ${REDIS_TTL:-57600}
+    entrypoint: /app/agent -t exec --segment-po2 ${SEGMENT_SIZE:-19} --redis-ttl ${REDIS_TTL:-57600}
 
-  gpu_agent:
+  prove_agent:
     <<: *agent-common
+    hostname: "${WORKER_NAME}-prove_agent"
     entrypoint: /app/agent -t prove --redis-ttl ${REDIS_TTL:-57600}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: [ "${GPU_ID}" ]
+              capabilities: [ gpu ]
+
+
+networks:
+  hancho-test-net:
+    external: true

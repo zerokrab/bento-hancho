@@ -36,12 +36,13 @@ pub async fn get_workers_state(
 ) -> anyhow::Result<Vec<Worker>> {
     let url = Url::from_str(hancho_url)?.join(WORKER_STATUS_PATH)?;
 
-    let resp = client.get(url).send().await?;
+    let resp = client.get(url.clone()).send().await?;
 
     if !resp.status().is_success() {
         return Err(anyhow!(
-            "Fetching worker state failed with status {}",
-            resp.status()
+            "Fetching worker state at {} failed with status {}",
+            url,
+            resp.status(),
         ));
     }
 

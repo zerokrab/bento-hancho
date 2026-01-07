@@ -35,7 +35,6 @@ async fn register_worker(
 }
 
 pub const WORKER_STATUS_PATH: &str = "/workers/status";
-
 async fn get_worker_statuses(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<Worker>>, AppError> {

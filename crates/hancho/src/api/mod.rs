@@ -14,7 +14,7 @@ use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
-pub(crate) mod admin_api;
+pub mod admin_api;
 pub mod client;
 mod rest_api;
 
@@ -118,7 +118,7 @@ pub async fn run(
     let rest_api_router = rest_api::router(app_state.clone());
     let admin_router = admin_api::router(app_state);
 
-    let router = rest_api_router.nest("/admin", admin_router);
+    let router = rest_api_router.merge(admin_router);
 
     tracing::info!("API listening on: {}", args.bind_addr);
     axum::serve(listener, router)

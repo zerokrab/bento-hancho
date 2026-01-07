@@ -38,6 +38,13 @@ impl WorkerManager {
             .new_worker(worker_id, rest_api_url, taskdb_url)
             .await?;
 
+        tracing::debug!(
+            "Registered worker {} (rest_api_url={}, task_db_url={})",
+            worker_id,
+            rest_api_url,
+            taskdb_url
+        );
+
         Ok(())
     }
 
@@ -123,6 +130,12 @@ impl WorkerManager {
 
         // TODO: Start to monitor job
 
+        tracing::debug!(
+            "Allocated stark job {} to worker {}",
+            session.uuid,
+            worker.id
+        );
+
         Ok(session.uuid.to_string())
     }
 
@@ -157,6 +170,12 @@ impl WorkerManager {
 
         // TODO: Start to monitor job
 
+        tracing::debug!(
+            "Allocated snark job {} to worker {}",
+            session.uuid,
+            worker.id
+        );
+
         Ok(session.uuid)
     }
 
@@ -190,6 +209,12 @@ impl WorkerManager {
             .context("Failed to insert job into database")?;
 
         // TODO: Start to monitor job
+
+        tracing::debug!(
+            "Allocated snark+blake3 job {} to worker {}",
+            session.uuid,
+            worker.id
+        );
 
         Ok(session.uuid)
     }

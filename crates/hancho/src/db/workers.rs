@@ -1,6 +1,6 @@
 use crate::db::{DbError, HanchoDB};
-use crate::taskdb_ext::WorkerJobState;
 use crate::worker_manager::Worker;
+use crate::worker_manager::taskdb_ext::WorkerJobState;
 
 impl HanchoDB {
     pub async fn new_worker(

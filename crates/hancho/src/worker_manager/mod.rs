@@ -1,21 +1,21 @@
+pub(crate) mod taskdb_ext;
+
 use crate::db::HanchoDB;
 use crate::db::snark_jobs::{CompressType, SnarkJobEntry};
 use crate::db::stark_jobs::StarkJobEntry;
-use crate::taskdb_ext;
 use anyhow::Context;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
 use taskdb::JobState;
 
-const JOB_STATUS_POLLING_INTERVAL: u64 = 10;
 pub struct WorkerManager {
     db: Arc<HanchoDB>,
 }
 
-#[derive(sqlx::FromRow, Debug, Serialize)]
+#[derive(sqlx::FromRow, Debug, Serialize, Deserialize)]
 pub struct Worker {
     pub id: String,
     pub rest_api: String,
@@ -24,7 +24,6 @@ pub struct Worker {
     pub completed_jobs: i32,
     pub failed_jobs: i32,
 }
-
 impl WorkerManager {
     pub async fn new(db: Arc<HanchoDB>) -> Result<Self, anyhow::Error> {
         Ok(Self { db })

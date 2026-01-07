@@ -14,7 +14,8 @@ use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
-mod admin_api;
+pub(crate) mod admin_api;
+pub mod client;
 mod rest_api;
 
 #[derive(Args, Debug)]

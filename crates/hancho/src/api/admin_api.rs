@@ -11,11 +11,11 @@ use std::sync::Arc;
 #[derive(Debug, Deserialize)]
 struct WorkerInfo {
     id: String,
-    rest_api: String,
-    taskdb: String,
+    rest_api_url: String,
+    taskdb_url: String,
 }
 
-const WORKER_REGISTER_PATH: &str = "/workers/register";
+pub const WORKER_REGISTER_PATH: &str = "/workers/register";
 
 async fn register_worker(
     State(state): State<Arc<AppState>>,
@@ -23,14 +23,18 @@ async fn register_worker(
 ) -> Result<(), AppError> {
     state
         .worker_manager
-        .register_worker(&worker_info.id, &worker_info.rest_api, &worker_info.taskdb)
+        .register_worker(
+            &worker_info.id,
+            &worker_info.rest_api_url,
+            &worker_info.taskdb_url,
+        )
         .await
         .context("Failed to register worker")?;
 
     Ok(())
 }
 
-const WORKER_STATUS_PATH: &str = "/workers/status";
+pub const WORKER_STATUS_PATH: &str = "/workers/status";
 
 async fn get_worker_statuses(
     State(state): State<Arc<AppState>>,

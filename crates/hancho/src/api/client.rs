@@ -1,5 +1,5 @@
 use crate::api::admin_api::{WORKER_REGISTER_PATH, WORKER_STATUS_PATH};
-use crate::worker_manager::Worker;
+use crate::worker_manager::worker::WorkerConfig;
 use anyhow::{Context, anyhow};
 use reqwest::Url;
 use serde_json::json;
@@ -33,7 +33,7 @@ pub async fn register_worker(
 pub async fn get_workers_state(
     client: &reqwest::Client,
     hancho_url: &str,
-) -> anyhow::Result<Vec<Worker>> {
+) -> anyhow::Result<Vec<WorkerConfig>> {
     let url = Url::from_str(hancho_url)?.join(WORKER_STATUS_PATH)?;
 
     let resp = client.get(url.clone()).send().await?;
@@ -46,7 +46,7 @@ pub async fn get_workers_state(
         ));
     }
 
-    let state: Vec<Worker> = resp
+    let state: Vec<WorkerConfig> = resp
         .json()
         .await
         .context("Failed to deserialize worker state response")?;

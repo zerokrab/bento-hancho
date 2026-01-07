@@ -337,11 +337,11 @@ pub(crate) const STARK_PROVING_START_PATH: &str = "/sessions/create";
 async fn prove_stark(
     State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
-    Json(start_req): Json<ProofReq>,
+    Json(stark_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .worker_manager
-        .create_stark_job(start_req, api_key)
+        .create_stark_job(&stark_req, &api_key)
         .await
         .context("Failed to create new start job")?;
 
@@ -496,7 +496,7 @@ async fn prove_groth16(
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .worker_manager
-        .create_groth16_job(start_req, api_key)
+        .create_groth16_job(&start_req, &api_key)
         .await
         .context("Failed to create new groth16 job")?;
 
@@ -509,11 +509,11 @@ const BLAKE3_GROTH16_START_PATH: &str = "/shrink_bitvm2/create";
 async fn prove_blake3_groth16(
     State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
-    Json(start_req): Json<SnarkReq>,
+    Json(snark_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .worker_manager
-        .create_blake3_groth16_job(start_req, api_key)
+        .create_blake3_groth16_job(&snark_req, &api_key)
         .await
         .context("Failed to create new blake3_groth16 job")?;
 
@@ -539,7 +539,7 @@ async fn blake3_groth16_status(
 
     let status = state
         .worker_manager
-        .get_groth16_job_status(&api_key, &job_id)
+        .get_snark_job_status(&api_key, &job_id)
         .await
         .context("Failed to get job status")?;
 
@@ -589,7 +589,7 @@ async fn groth16_status(
 
     let status = state
         .worker_manager
-        .get_groth16_job_status(&api_key, &job_id)
+        .get_snark_job_status(&api_key, &job_id)
         .await
         .context("Failed to get job status")?;
     match status.status.as_ref() {

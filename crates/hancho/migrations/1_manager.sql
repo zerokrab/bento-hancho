@@ -1,10 +1,7 @@
 CREATE TABLE workers (
     id TEXT NOT NULL PRIMARY KEY,
-    rest_api TEXT NOT NULL,
-    task_db TEXT NOT NULL,
-    running_jobs INTEGER NOT NULL DEFAULT 0,
-    completed_jobs INTEGER NOT NULL DEFAULT 0,
-    failed_jobs INTEGER NOT NULL DEFAULT 0
+    api_url TEXT NOT NULL,
+    taskdb_url TEXT NOT NULL
 );
 
 CREATE TABLE stark_jobs (

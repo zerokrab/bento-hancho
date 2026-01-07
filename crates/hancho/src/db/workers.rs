@@ -1,35 +1,29 @@
 use crate::db::{DbError, HanchoDB};
-use crate::worker_manager::Worker;
-use crate::worker_manager::taskdb_ext::WorkerJobState;
+use crate::worker_manager::worker::WorkerConfig;
 
 impl HanchoDB {
-    pub async fn new_worker(
-        &self,
-        worker_id: &str,
-        rest_api: &str,
-        task_db: &str,
-    ) -> Result<(), DbError> {
-        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(&worker_id)
+    pub async fn new_worker(&self, config: &WorkerConfig) -> Result<(), DbError> {
+        let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
+            .bind(&config.id)
             .fetch_optional(&self.pool)
             .await?;
 
         if res.is_some() {
-            return Err(DbError::WorkerAlreadyExists(worker_id.to_string()));
+            return Err(DbError::WorkerAlreadyExists(config.id.to_string()));
         }
 
-        sqlx::query("INSERT INTO workers (id, rest_api, task_db) VALUES ($1, $2, $3)")
-            .bind(&worker_id)
-            .bind(&rest_api)
-            .bind(&task_db)
+        sqlx::query("INSERT INTO workers (id, api_url, taskdb_url) VALUES ($1, $2, $3)")
+            .bind(&config.id)
+            .bind(&config.api_url)
+            .bind(&config.taskdb_url)
             .execute(&self.pool)
             .await?;
 
         Ok(())
     }
 
-    pub async fn get_worker(&self, worker_id: &str) -> Result<Worker, DbError> {
-        let res: Option<Worker> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
+    pub async fn get_worker(&self, worker_id: &str) -> Result<WorkerConfig, DbError> {
+        let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
             .bind(&worker_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -41,55 +35,12 @@ impl HanchoDB {
         }
     }
 
-    pub async fn get_workers(&self) -> Result<Vec<Worker>, DbError> {
-        let res: Vec<Worker> = sqlx::query_as("SELECT * FROM workers")
+    pub async fn get_all_workers(&self) -> Result<Vec<WorkerConfig>, DbError> {
+        let res: Vec<WorkerConfig> = sqlx::query_as("SELECT * FROM workers")
             .fetch_all(&self.pool)
             .await?;
 
         Ok(res)
-    }
-
-    pub async fn update_worker_job_count(
-        &self,
-        worker_id: &str,
-        update: &WorkerJobState,
-    ) -> Result<(), DbError> {
-        let res = sqlx::query("UPDATE workers SET running_jobs = running_jobs + $1, completed_jobs = completed_jobs + $2, failed_jobs = failed_jobs + $3 WHERE id = $4")
-            .bind(&update.running_jobs)
-            .bind(&update.completed_jobs)
-            .bind(&update.failed_jobs)
-            .bind(&worker_id)
-            .execute(&self.pool)
-            .await?;
-
-        if res.rows_affected() == 0 {
-            return Err(DbError::WorkerNotFound(worker_id.to_string()));
-        }
-
-        Ok(())
-    }
-
-    pub async fn select_worker(&self) -> anyhow::Result<Worker, DbError> {
-        let mut tx = self.pool.begin().await?;
-
-        let res: Option<Worker> =
-            sqlx::query_as("SELECT * FROM workers ORDER BY running_jobs ASC LIMIT 1")
-                .fetch_optional(&mut *tx)
-                .await?;
-
-        if let Some(worker) = res {
-            sqlx::query("UPDATE workers SET running_jobs = running_jobs + 1 WHERE id = $1")
-                .bind(&worker.id)
-                .execute(&mut *tx)
-                .await?;
-
-            tx.commit().await?;
-            Ok(worker)
-        } else {
-            Err(DbError::UnexpectedError(String::from(
-                "No workers in database",
-            )))
-        }
     }
 }
 
@@ -104,34 +55,24 @@ mod tests {
     async fn select_workers(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
 
-        let worker1_id = "worker1".to_string();
-        let worker2_id = "worker2".to_string();
-        db.new_worker(&worker1_id, "http://rest", "postgresql://taskdb")
-            .await?;
-        db.new_worker(&worker2_id, "http://rest", "postgresql://taskdb")
-            .await?;
-
-        let worker1_count = WorkerJobState {
-            running_jobs: 1,
-            completed_jobs: 0,
-            failed_jobs: 0,
+        let worker1 = WorkerConfig {
+            id: "worker1".to_string(),
+            api_url: "http://worker1".to_string(),
+            taskdb_url: "postgres://worker1".to_string(),
         };
-        db.update_worker_job_count(&worker1_id, &worker1_count)
-            .await?;
 
-        let selected = db.select_worker().await?;
-        assert_eq!(selected.id, worker2_id);
-
-        let worker2_count = WorkerJobState {
-            running_jobs: 10,
-            completed_jobs: 0,
-            failed_jobs: 0,
+        let worker2 = WorkerConfig {
+            id: "worker2".to_string(),
+            api_url: "http://worker2".to_string(),
+            taskdb_url: "postgres://worker2".to_string(),
         };
-        db.update_worker_job_count(&worker2_id, &worker2_count)
-            .await?;
 
-        let selected = db.select_worker().await?;
-        assert_eq!(selected.id, worker1_id);
+        db.new_worker(&worker1).await?;
+        db.new_worker(&worker2).await?;
+
+        let res = db.get_worker(&worker1.id).await?;
+
+        assert_eq!(res, worker1);
 
         Ok(())
     }

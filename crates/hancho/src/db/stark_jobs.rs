@@ -115,21 +115,26 @@ impl HanchoDB {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worker_manager::worker::WorkerConfig;
     use anyhow::Result;
     use sqlx::SqlitePool;
 
     #[sqlx::test]
     async fn create_update_stark_job(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        db.new_worker("worker", "http://rest", "postgresql://taskdb")
-            .await?;
+        let worker1 = WorkerConfig {
+            id: "worker1".to_string(),
+            api_url: "http://worker1".to_string(),
+            taskdb_url: "postgres://worker1".to_string(),
+        };
+        db.new_worker(&worker1).await?;
 
         let job_entry = StarkJobEntry {
             id: "job_id".to_string(),
             image_id: "".to_string(),
             input_id: "".to_string(),
             exec_only: false,
-            worker_id: "worker".to_string(),
+            worker_id: worker1.id.clone(),
             state: JobState::Running,
             last_update: None,
             retries: 0,

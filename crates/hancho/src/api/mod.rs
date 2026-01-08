@@ -2,6 +2,7 @@ use crate::db::HanchoDB;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
 use crate::worker_manager::WorkerManager;
+use crate::worker_manager::worker::Worker;
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -63,7 +64,7 @@ pub struct ApiArgs {
 
 pub struct AppState {
     s3_client: S3Client,
-    worker_manager: Arc<WorkerManager>,
+    worker_manager: Arc<WorkerManager<Worker>>,
     db: Arc<HanchoDB>,
     metrics: Arc<Metrics>,
     exec_timeout: i32,
@@ -75,7 +76,7 @@ pub struct AppState {
 impl AppState {
     pub async fn new(
         args: &ApiArgs,
-        worker_manager: Arc<WorkerManager>,
+        worker_manager: Arc<WorkerManager<Worker>>,
         db: Arc<HanchoDB>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
@@ -104,7 +105,7 @@ impl AppState {
 
 pub async fn run(
     args: &ApiArgs,
-    worker_manager: Arc<WorkerManager>,
+    worker_manager: Arc<WorkerManager<Worker>>,
     db: Arc<HanchoDB>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {

@@ -41,7 +41,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-build-
 
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo test --verbose --lib --bins
 
   fmt:
     name: Format

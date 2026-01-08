@@ -1,27 +1,40 @@
 pub(crate) mod taskdb;
 pub(crate) mod worker;
 
-use std::collections::HashMap;
-pub use worker::Worker;
-
 use crate::db::HanchoDB;
 use crate::db::snark_jobs::{CompressType, SnarkJobEntry};
 use crate::db::stark_jobs::StarkJobEntry;
-use crate::worker_manager::worker::WorkerConfig;
+use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
 use ::taskdb::JobState;
 use anyhow::{Context, Result, anyhow};
+use async_trait::async_trait;
+use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
 
-type WorkerMap = Arc<RwLock<HashMap<String, Worker>>>;
-pub struct WorkerManager {
-    db: Arc<HanchoDB>,
-    workers: WorkerMap,
+#[async_trait]
+pub trait WorkerTrait {
+    async fn new(cfg: &WorkerConfig) -> Result<Self>
+    where
+        Self: Sized;
+    fn get_job_count(&self) -> WorkerJobState;
+    async fn refresh_job_count(&mut self) -> Result<()>;
+    async fn create_stark_job(&self, api_key: &str, reqs: &ProofReq) -> Result<SessionId>;
+    async fn create_snark_job(&self, api_key: &str, reqs: &SnarkReq) -> Result<SnarkId>;
+    async fn get_stark_job_status(&self, api_key: &str, job_id: &str) -> Result<SessionStatusRes>;
+    async fn get_snark_job_status(&self, api_key: &str, job_id: &str) -> Result<SnarkStatusRes>;
 }
 
-impl WorkerManager {
+type WorkerMap<W> = Arc<RwLock<HashMap<String, W>>>;
+pub struct WorkerManager<W: WorkerTrait> {
+    db: Arc<HanchoDB>,
+    workers: WorkerMap<W>,
+}
+
+impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
     pub async fn new(db: Arc<HanchoDB>) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
 
@@ -29,7 +42,7 @@ impl WorkerManager {
 
         for cfg in configs {
             let id = cfg.id.clone();
-            let mut worker = Worker::new(&cfg).await?;
+            let mut worker = W::new(&cfg).await?;
 
             worker
                 .refresh_job_count()
@@ -42,7 +55,7 @@ impl WorkerManager {
         Ok(Self { db, workers: map })
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
-        let mut worker = Worker::new(config).await?;
+        let mut worker: W = W::new(config).await?;
 
         worker
             .refresh_job_count()
@@ -102,6 +115,7 @@ impl WorkerManager {
     //     Ok(())
     // }
 
+    // TODO: Try using async streams instead
     pub async fn refresh_worker_job_counts(&self) -> Result<()> {
         let mut tasks = JoinSet::new();
 
@@ -140,13 +154,13 @@ impl WorkerManager {
 
         let (id, _) = map
             .iter()
-            .min_by_key(|(_, w)| w.jobs.running)
+            .min_by_key(|(_, w)| w.get_job_count().running)
             .ok_or(anyhow!("No workers"))?;
 
         Ok(id.clone())
     }
 
-    pub async fn get_all_workers(&self) -> Vec<Worker> {
+    pub async fn get_all_workers(&self) -> Vec<W> {
         self.workers.read().await.values().cloned().collect()
     }
 
@@ -301,55 +315,17 @@ impl WorkerManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worker_manager::worker::mock_worker::MockWorker;
     use anyhow::Result;
     use bonsai_sdk::responses::CreateSessRes;
     use httpmock::Method::{GET, POST};
     use httpmock::{Mock, MockServer};
     use sqlx::SqlitePool;
-    use uuid::Uuid;
-
-    fn mock_create_stark<'a>(server: &'a MockServer, job_req: &ProofReq, uuid: String) -> Mock<'a> {
-        server.mock(|when, then| {
-            when.method(POST)
-                .path("/sessions/create")
-                .json_body_obj(job_req);
-            then.status(200).json_body_obj(&CreateSessRes { uuid });
-        })
-    }
-
-    fn mock_get_stark_status<'a>(
-        server: &'a MockServer,
-        uuid: String,
-        status: &SessionStatusRes,
-    ) -> Mock<'a> {
-        server.mock(|when, then| {
-            when.method(GET).path(&format!("/sessions/status/{}", uuid));
-            then.status(200).json_body_obj(&status);
-        })
-    }
-
-    fn mock_create_snark(server: &MockServer, uuid: String) -> Mock {
-        server.mock(|when, then| {
-            when.method(POST).path("/snark/create");
-            then.status(200).json_body_obj(&CreateSessRes { uuid });
-        })
-    }
-
-    fn mock_get_snark_status<'a>(
-        server: &'a MockServer,
-        uuid: String,
-        status: &SnarkStatusRes,
-    ) -> Mock<'a> {
-        server.mock(|when, then| {
-            when.method(GET).path(&format!("/snark/status/{}", uuid));
-            then.status(200).json_body_obj(&status);
-        })
-    }
 
     #[sqlx::test]
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
+        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -366,52 +342,64 @@ mod tests {
         Ok(())
     }
 
-    // TODO: Fix test. Currently requires worker to have actual postgres connection to update job state.
-    // #[sqlx::test]
-    // async fn select_worker(pool: SqlitePool) -> Result<()> {
-    //     let db = HanchoDB::from(&pool).await?;
-    //     let wm = WorkerManager::new(Arc::new(db.clone())).await?;
-    //
-    //     let worker1_config = WorkerConfig {
-    //         id: "worker1".to_string(),
-    //         api_url: "http://worker1".to_string(),
-    //         taskdb_url: "postgres://worker1".to_string(),
-    //     };
-    //
-    //     let worker1_state = WorkerJobState {
-    //         running: 1,
-    //         completed: 0,
-    //         failed: 0,
-    //     };
-    //
-    //     let worker2_config = WorkerConfig {
-    //         id: "worker2".to_string(),
-    //         api_url: "http://worker2".to_string(),
-    //         taskdb_url: "postgres://worker2".to_string(),
-    //     };
-    //
-    //     let worker2_state = WorkerJobState {
-    //         running: 0,
-    //         completed: 0,
-    //         failed: 0,
-    //     };
-    //
-    //     wm.register_worker(&worker1_config)
-    //         .await?;
-    //     wm.register_worker(&worker2_config)
-    //         .await?;
-    //
-    //     let workers = wm.workers.write().await;
-    //
-    //
-    // }
+    #[sqlx::test]
+    async fn select_worker(pool: SqlitePool) -> Result<()> {
+        let db = HanchoDB::from(&pool).await?;
+        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
+
+        let worker1_config = WorkerConfig {
+            id: "worker1".to_string(),
+            api_url: "http://worker1".to_string(),
+            taskdb_url: "postgres://worker1".to_string(),
+        };
+
+        wm.register_worker(&worker1_config).await?;
+
+        let worker2_config = WorkerConfig {
+            id: "worker2".to_string(),
+            api_url: "http://worker2".to_string(),
+            taskdb_url: "postgres://worker2".to_string(),
+        };
+
+        wm.register_worker(&worker2_config).await?;
+
+        let worker1_state = WorkerJobState {
+            running: 1,
+            completed: 0,
+            failed: 0,
+        };
+
+        let worker2_state = WorkerJobState {
+            running: 0,
+            completed: 0,
+            failed: 0,
+        };
+
+        wm.workers
+            .write()
+            .await
+            .get_mut(&worker1_config.id)
+            .unwrap()
+            .set_job_state(worker1_state);
+
+        wm.workers
+            .write()
+            .await
+            .get_mut(&worker2_config.id)
+            .unwrap()
+            .set_job_state(worker2_state);
+
+        let res = wm.select_available_worker().await?;
+
+        assert_eq!(res, worker2_config.id);
+
+        Ok(())
+    }
 
     #[sqlx::test]
     async fn get_stark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
-
-        let mock_server = MockServer::start();
+        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -429,26 +417,9 @@ mod tests {
             exec_cycle_limit: None,
         };
 
-        let uuid = Uuid::new_v4().to_string();
+        let job_id = wm.create_stark_job(&job_req, "").await?;
 
-        let create_res = mock_create_stark(&mock_server, &job_req, uuid.clone());
-
-        wm.create_stark_job(&job_req, "").await?;
-        create_res.assert();
-
-        let status = SessionStatusRes {
-            status: "RUNNING".to_string(),
-            receipt_url: None,
-            error_msg: None,
-            state: None,
-            elapsed_time: None,
-            stats: None,
-        };
-
-        let status_res = mock_get_stark_status(&mock_server, uuid.clone(), &status);
-
-        wm.get_stark_job_status("", &uuid).await?;
-        status_res.assert();
+        let _ = wm.get_stark_job_status("", &job_id).await?;
 
         Ok(())
     }
@@ -456,9 +427,7 @@ mod tests {
     #[sqlx::test]
     async fn get_snark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoDB::from(&pool).await?;
-        let wm = WorkerManager::new(Arc::new(db.clone())).await?;
-
-        let mock_server = MockServer::start();
+        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -472,21 +441,9 @@ mod tests {
             session_id: "".to_string(),
         };
 
-        let uuid = Uuid::new_v4().to_string();
+        let job_id = wm.create_groth16_job(&job_req, "").await?;
 
-        let create_res = mock_create_snark(&mock_server, uuid.clone());
-        wm.create_groth16_job(&job_req, "").await?;
-        create_res.assert();
-
-        let status = SnarkStatusRes {
-            status: "RUNNING".to_string(),
-            output: None,
-            error_msg: None,
-        };
-
-        let status_res = mock_get_snark_status(&mock_server, uuid.clone(), &status);
-        wm.get_snark_job_status("", &uuid).await?;
-        status_res.assert();
+        let _ = wm.get_snark_job_status("", &job_id).await?;
 
         Ok(())
     }

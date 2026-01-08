@@ -1,7 +1,6 @@
 use crate::api::capture_http_request_metrics;
 use crate::api::rest_api::{AppError, AppState};
-use crate::worker_manager::Worker;
-use crate::worker_manager::worker::WorkerConfig;
+use crate::worker_manager::worker::{Worker, WorkerConfig};
 use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::routing::{get, put};

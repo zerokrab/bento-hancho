@@ -1,8 +1,7 @@
-pub(crate) mod taskdb_ext;
-pub(crate) mod worker;
-
 use crate::db::HanchoDB;
 use crate::db::types::{JobEntry, JobType};
+use crate::metrics::Metrics;
+use crate::metrics::worker::WorkerMetrics;
 use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
 use ::taskdb::JobState;
 use anyhow::{Context, Result, anyhow};
@@ -13,13 +12,19 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
-use tokio::task::JoinSet;
+
+pub(crate) mod taskdb_ext;
+pub(crate) mod worker;
 
 const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 #[async_trait]
 pub trait WorkerTrait<DB: HanchoDB> {
-    async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> Result<Self>
+    async fn new(
+        cfg: &WorkerConfig,
+        db: Arc<DB>,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Self>
     where
         Self: Sized;
     fn get_job_count(&self) -> WorkerJobState;
@@ -34,6 +39,7 @@ type WorkerMap<W> = Arc<RwLock<HashMap<String, W>>>;
 pub struct WorkerManager<W: WorkerTrait<DB>, DB: HanchoDB> {
     db: Arc<DB>,
     workers: WorkerMap<W>,
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl<W, DB> WorkerManager<W, DB>
@@ -41,14 +47,15 @@ where
     W: WorkerTrait<DB> + Sync + Send + Clone + 'static,
     DB: HanchoDB + Sync + Send,
 {
-    pub async fn new(db: Arc<DB>) -> Result<Self, anyhow::Error> {
+    pub async fn new(db: Arc<DB>, metrics: Option<Arc<Metrics>>) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
 
         let configs = db.get_all_worker_configs().await?;
 
         for cfg in configs {
             let id = cfg.id.clone();
-            let mut worker = W::new(&cfg, db.clone()).await?;
+            let worker_metrics = metrics.clone().map(|m| m.worker.clone());
+            let mut worker = W::new(&cfg, db.clone(), worker_metrics).await?;
 
             worker
                 .refresh_job_state()
@@ -58,10 +65,15 @@ where
             map.write().await.insert(id, worker);
         }
 
-        Ok(Self { db, workers: map })
+        Ok(Self {
+            db,
+            workers: map,
+            metrics,
+        })
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
-        let mut worker: W = W::new(config, self.db.clone()).await?;
+        let worker_metrics = self.metrics.clone().map(|m| m.worker.clone());
+        let mut worker: W = W::new(config, self.db.clone(), worker_metrics).await?;
 
         worker
             .refresh_job_state()
@@ -114,47 +126,13 @@ where
         Ok(())
     }
 
-    // TODO: Try using async streams instead
-    pub async fn refresh_worker_job_counts(&self) -> Result<()> {
-        let mut tasks = JoinSet::new();
-
-        let ids: Vec<String> = {
-            let map = self.workers.read().await;
-            map.keys().cloned().collect()
-        };
-
-        for i in ids {
-            let map = Arc::clone(&self.workers);
-            tasks.spawn(async move {
-                let mut map = map.write().await;
-                map.get_mut(&i).unwrap().refresh_job_state().await
-            });
-        }
-
-        while let Some(join_result) = tasks.join_next().await {
-            match join_result {
-                Ok(task_result) => match task_result {
-                    Ok(_) => {}
-                    Err(e) => return Err(e),
-                },
-                Err(join_error) => {
-                    return Err(anyhow!(join_error));
-                }
-            }
-        }
-
-        Ok(())
-    }
-
     pub async fn select_available_worker(&self) -> Result<String> {
-        self.refresh_worker_job_counts().await?;
-
         let map = self.workers.read().await;
 
         let (id, _) = map
             .iter()
             .min_by_key(|(_, w)| w.get_job_count().running)
-            .ok_or(anyhow!("No workers"))?;
+            .ok_or(anyhow!("No workers in db"))?;
 
         Ok(id.clone())
     }
@@ -334,7 +312,7 @@ mod tests {
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerManager::new(Arc::new(db.clone())).await?;
+            WorkerManager::new(Arc::new(db.clone()), None).await?;
 
         let worker_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -355,7 +333,7 @@ mod tests {
     async fn select_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerManager::new(Arc::new(db.clone())).await?;
+            WorkerManager::new(Arc::new(db.clone()), None).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -410,7 +388,7 @@ mod tests {
     async fn get_stark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerManager::new(Arc::new(db.clone())).await?;
+            WorkerManager::new(Arc::new(db.clone()), None).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -439,7 +417,7 @@ mod tests {
     async fn get_snark_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerManager::new(Arc::new(db.clone())).await?;
+            WorkerManager::new(Arc::new(db.clone()), None).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),

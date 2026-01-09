@@ -8,8 +8,6 @@ use std::str::FromStr;
 use taskdb::JobState;
 
 mod errors;
-#[cfg(test)]
-mod mock;
 pub(crate) mod types;
 
 #[derive(Clone)]

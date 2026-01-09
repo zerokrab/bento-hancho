@@ -1,4 +1,5 @@
 use crate::db::HanchoDB;
+use crate::metrics::worker::WorkerMetrics;
 use crate::worker_manager::{WorkerTrait, taskdb_ext};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -28,17 +29,23 @@ pub struct WorkerJobState {
 pub struct Worker<DB> {
     #[serde(flatten)]
     pub cfg: WorkerConfig,
+    #[serde(flatten)]
+    pub jobs: WorkerJobState,
     #[serde(skip)]
     db: Arc<DB>,
     #[serde(skip)]
     taskdb_pool: PgPool,
-    #[serde(flatten)]
-    pub jobs: WorkerJobState,
+    #[serde(skip)]
+    metrics: Option<Arc<WorkerMetrics>>,
 }
 
 #[async_trait]
 impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
-    async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> Result<Self> {
+    async fn new(
+        cfg: &WorkerConfig,
+        db: Arc<DB>,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Self> {
         let pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
             "Failed to connect to worker {} taskdb ({})",
             cfg.id, cfg.taskdb_url
@@ -53,6 +60,7 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
                 completed: 0,
                 failed: 0,
             },
+            metrics,
         })
     }
 
@@ -92,6 +100,15 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
         self.jobs.running = res.running;
         self.jobs.completed = res.completed;
         self.jobs.failed = res.completed;
+
+        if let Some(metrics) = &self.metrics {
+            metrics.set_jobs_counts(
+                self.cfg.id.clone(),
+                self.jobs.running,
+                self.jobs.completed,
+                self.jobs.failed,
+            );
+        }
 
         Ok(())
     }
@@ -177,6 +194,7 @@ impl<D: HanchoDB + Sync + Send> Worker<D> {
 #[cfg(test)]
 pub mod mock_worker {
     use crate::db::HanchoDB;
+    use crate::metrics::worker::WorkerMetrics;
     use crate::worker_manager::WorkerTrait;
     use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
     use async_trait::async_trait;
@@ -194,7 +212,11 @@ pub mod mock_worker {
 
     #[async_trait]
     impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
-        async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> anyhow::Result<Self>
+        async fn new(
+            cfg: &WorkerConfig,
+            db: Arc<DB>,
+            metrics: Option<Arc<WorkerMetrics>>,
+        ) -> anyhow::Result<Self>
         where
             Self: Sized,
         {

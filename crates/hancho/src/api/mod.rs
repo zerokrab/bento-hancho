@@ -152,7 +152,7 @@ pub async fn capture_http_request_metrics(
 
     state
         .metrics
-        .api_metrics
+        .api
         .http_request_totals
         .get_or_create(&RequestLabels {
             method,
@@ -161,11 +161,7 @@ pub async fn capture_http_request_metrics(
         })
         .inc();
 
-    state
-        .metrics
-        .api_metrics
-        .http_request_duration
-        .observe(duration);
+    state.metrics.api.http_request_duration.observe(duration);
 
     response
 }

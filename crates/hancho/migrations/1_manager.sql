@@ -4,26 +4,20 @@ CREATE TABLE workers (
     taskdb_url TEXT NOT NULL
 );
 
-CREATE TABLE stark_jobs (
-    id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by customers
-    image_id TEXT NOT NULL, -- Image ID
-    input_id TEXT NOT NULL, -- Input ID
-    exec_only BOOLEAN NOT NULL,
+CREATE TABLE jobs (
+    id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by external users
+    job_type TEXT NOT NULL CHECK(job_type IN ('Stark', 'Groth16', 'Groth16Blake3')),
     worker_id TEXT NOT NULL, -- Worker assigned to initial job
+    user_id TEXT NOT NULL, -- AKA api_key, it's complicated...
     state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
     last_update TEXT,
     retries INTEGER NOT NULL,
-    FOREIGN KEY (worker_id) REFERENCES workers(id)
-);
-
-CREATE TABLE snark_jobs (
-    id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by customers
-    session_id TEXT NOT NULL,
-    compression_type TEXT NOT NULL CHECK(compression_type IN ('Groth16', 'Blake3Groth16')),
-    worker_id TEXT NOT NULL, -- Worker assigned to initial job
-    state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
-    last_update TEXT,
-    retries INTEGER NOT NULL,
+    -- Stark fields
+    image_id TEXT, -- Image ID
+    input_id TEXT, -- Input ID
+    exec_only BOOLEAN,
+    -- Snark fields
+    session_id TEXT,
     FOREIGN KEY (worker_id) REFERENCES workers(id)
 );
 

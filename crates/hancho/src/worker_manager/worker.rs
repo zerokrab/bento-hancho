@@ -1,10 +1,14 @@
-use crate::worker_manager::{WorkerTrait, taskdb};
+use crate::db::HanchoDB;
+use crate::worker_manager::{WorkerTrait, taskdb_ext};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::sync::Arc;
+use taskdb::JobState;
+use uuid::Uuid;
 
 #[derive(sqlx::FromRow, Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WorkerConfig {
@@ -21,9 +25,11 @@ pub struct WorkerJobState {
 }
 
 #[derive(Clone, Serialize)]
-pub struct Worker {
+pub struct Worker<DB> {
     #[serde(flatten)]
     pub cfg: WorkerConfig,
+    #[serde(skip)]
+    db: Arc<DB>,
     #[serde(skip)]
     taskdb_pool: PgPool,
     #[serde(flatten)]
@@ -31,8 +37,8 @@ pub struct Worker {
 }
 
 #[async_trait]
-impl WorkerTrait for Worker {
-    async fn new(cfg: &WorkerConfig) -> Result<Self> {
+impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
+    async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> Result<Self> {
         let pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
             "Failed to connect to worker {} taskdb ({})",
             cfg.id, cfg.taskdb_url
@@ -40,6 +46,7 @@ impl WorkerTrait for Worker {
 
         Ok(Self {
             cfg: cfg.clone(),
+            db,
             taskdb_pool: pool,
             jobs: WorkerJobState {
                 running: 0,
@@ -62,8 +69,26 @@ impl WorkerTrait for Worker {
         self.jobs.clone()
     }
 
-    async fn refresh_job_count(&mut self) -> Result<()> {
-        let res = taskdb::get_job_counts(&self.taskdb_pool).await?;
+    async fn refresh_job_state(&mut self) -> Result<()> {
+        let running_jobs = self
+            .db
+            .get_worker_running_jobs(&self.cfg.id)
+            .await
+            .context("Querying worker running jobs failed")?;
+
+        for job in running_jobs {
+            let state = self.fetch_job_status(&job.id, &job.user_id).await?;
+            if state != JobState::Running {
+                // Update db state
+                self.db
+                    .update_job_status(&job.id, JobState::Running)
+                    .await?;
+
+                // TODO: Trigger retry if necessary
+            }
+        }
+
+        let res = taskdb_ext::get_job_counts(&self.taskdb_pool).await?;
         self.jobs.running = res.running;
         self.jobs.completed = res.completed;
         self.jobs.failed = res.completed;
@@ -140,30 +165,43 @@ impl WorkerTrait for Worker {
     }
 }
 
+impl<D: HanchoDB + Sync + Send> Worker<D> {
+    async fn fetch_job_status(&self, job_id: &str, user_id: &str) -> Result<JobState> {
+        let job_id = Uuid::parse_str(job_id)?;
+        let state = taskdb::get_job_state(&self.taskdb_pool, &job_id, user_id).await?;
+
+        Ok(state)
+    }
+}
+
 #[cfg(test)]
 pub mod mock_worker {
+    use crate::db::HanchoDB;
     use crate::worker_manager::WorkerTrait;
     use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
     use async_trait::async_trait;
     use bonsai_sdk::non_blocking::{SessionId, SnarkId};
     use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+    use std::sync::Arc;
     use uuid::Uuid;
 
     #[derive(Clone)]
-    pub struct MockWorker {
+    pub struct MockWorker<DB> {
         cfg: WorkerConfig,
         jobs: WorkerJobState,
+        db: Arc<DB>,
     }
 
     #[async_trait]
-    impl WorkerTrait for MockWorker {
-        async fn new(cfg: &WorkerConfig) -> anyhow::Result<Self>
+    impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
+        async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> anyhow::Result<Self>
         where
             Self: Sized,
         {
             Ok(Self {
                 cfg: cfg.clone(),
                 jobs: Default::default(),
+                db,
             })
         }
 
@@ -171,7 +209,7 @@ pub mod mock_worker {
             self.jobs.clone()
         }
 
-        async fn refresh_job_count(&mut self) -> anyhow::Result<()> {
+        async fn refresh_job_state(&mut self) -> anyhow::Result<()> {
             // Do nothing
             Ok(())
         }
@@ -226,7 +264,7 @@ pub mod mock_worker {
         }
     }
 
-    impl MockWorker {
+    impl<DB: HanchoDB> MockWorker<DB> {
         pub fn set_job_state(&mut self, jobs: WorkerJobState) {
             self.jobs = jobs
         }

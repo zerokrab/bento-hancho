@@ -1,9 +1,8 @@
-pub(crate) mod taskdb;
+pub(crate) mod taskdb_ext;
 pub(crate) mod worker;
 
 use crate::db::HanchoDB;
-use crate::db::snark_jobs::{CompressType, SnarkJobEntry};
-use crate::db::stark_jobs::StarkJobEntry;
+use crate::db::types::{JobEntry, JobType};
 use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
 use ::taskdb::JobState;
 use anyhow::{Context, Result, anyhow};
@@ -12,16 +11,19 @@ use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
 
+const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(10);
+
 #[async_trait]
-pub trait WorkerTrait {
-    async fn new(cfg: &WorkerConfig) -> Result<Self>
+pub trait WorkerTrait<DB: HanchoDB> {
+    async fn new(cfg: &WorkerConfig, db: Arc<DB>) -> Result<Self>
     where
         Self: Sized;
     fn get_job_count(&self) -> WorkerJobState;
-    async fn refresh_job_count(&mut self) -> Result<()>;
+    async fn refresh_job_state(&mut self) -> Result<()>;
     async fn create_stark_job(&self, api_key: &str, reqs: &ProofReq) -> Result<SessionId>;
     async fn create_snark_job(&self, api_key: &str, reqs: &SnarkReq) -> Result<SnarkId>;
     async fn get_stark_job_status(&self, api_key: &str, job_id: &str) -> Result<SessionStatusRes>;
@@ -29,23 +31,27 @@ pub trait WorkerTrait {
 }
 
 type WorkerMap<W> = Arc<RwLock<HashMap<String, W>>>;
-pub struct WorkerManager<W: WorkerTrait> {
-    db: Arc<HanchoDB>,
+pub struct WorkerManager<W: WorkerTrait<DB>, DB: HanchoDB> {
+    db: Arc<DB>,
     workers: WorkerMap<W>,
 }
 
-impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
-    pub async fn new(db: Arc<HanchoDB>) -> Result<Self, anyhow::Error> {
+impl<W, DB> WorkerManager<W, DB>
+where
+    W: WorkerTrait<DB> + Sync + Send + Clone + 'static,
+    DB: HanchoDB + Sync + Send,
+{
+    pub async fn new(db: Arc<DB>) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
 
-        let configs = db.get_all_workers().await?;
+        let configs = db.get_all_worker_configs().await?;
 
         for cfg in configs {
             let id = cfg.id.clone();
-            let mut worker = W::new(&cfg).await?;
+            let mut worker = W::new(&cfg, db.clone()).await?;
 
             worker
-                .refresh_job_count()
+                .refresh_job_state()
                 .await
                 .context("Failed to refresh job count during worker initialization")?;
 
@@ -55,10 +61,10 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
         Ok(Self { db, workers: map })
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
-        let mut worker: W = W::new(config).await?;
+        let mut worker: W = W::new(config, self.db.clone()).await?;
 
         worker
-            .refresh_job_count()
+            .refresh_job_state()
             .await
             .context("Failed to refresh job count during worker initialization")?;
 
@@ -73,47 +79,40 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
             config.taskdb_url
         );
 
+        self.start_worker_monitor(&config.id).await?;
+
         Ok(())
     }
 
-    // pub fn start_worker_monitor(
-    //     &self,
-    //     worker_id: &str,
-    //     taskdb_url: &str,
-    //     poll_interval: u64,
-    // ) -> anyhow::Result<()> {
-    //     let db = self.db.clone();
-    //     let worker_id = worker_id.to_string();
-    //     let taskdb_url = taskdb_url.to_string();
-    //
-    //     tokio::spawn(async move {
-    //         let mut interval = tokio::time::interval(std::time::Duration::from_secs(poll_interval));
-    //
-    //         let taskdb_pool = PgPool::connect(&taskdb_url).await.unwrap();
-    //
-    //         loop {
-    //             interval.tick().await;
-    //
-    //             let update = taskdb_ext::get_job_counts(&taskdb_pool).await;
-    //
-    //             match update {
-    //                 Ok(update) => {
-    //                     let res = db.update_worker_job_count(&worker_id, &update).await;
-    //
-    //                     match res {
-    //                         Ok(_) => tracing::debug!("Updated worker {worker_id} job state"),
-    //                         Err(e) => tracing::error!("Failed to update worker job state: {e}"),
-    //                     }
-    //                 }
-    //                 Err(e) => tracing::error!(
-    //                     "Failed to get job state from taskdb for worker {worker_id}: {e}"
-    //                 ),
-    //             }
-    //         }
-    //     });
-    //
-    //     Ok(())
-    // }
+    pub async fn start_worker_monitor(&self, worker_id: &str) -> Result<()> {
+        let workers = self.workers.clone();
+        let worker_id = worker_id.to_owned();
+
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(WORKER_POLL_INTERVAL);
+
+            loop {
+                interval.tick().await;
+
+                match workers
+                    .write()
+                    .await
+                    .get_mut(&worker_id)
+                    .ok_or("Worker not found")
+                    .map(async |w| w.refresh_job_state().await)
+                {
+                    Ok(_) => {
+                        tracing::debug!("Refreshed worker {worker_id} state")
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to refresh worker: {e}");
+                    }
+                }
+            }
+        });
+
+        Ok(())
+    }
 
     // TODO: Try using async streams instead
     pub async fn refresh_worker_job_counts(&self) -> Result<()> {
@@ -128,7 +127,7 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
             let map = Arc::clone(&self.workers);
             tasks.spawn(async move {
                 let mut map = map.write().await;
-                map.get_mut(&i).unwrap().refresh_job_count().await
+                map.get_mut(&i).unwrap().refresh_job_state().await
             });
         }
 
@@ -176,19 +175,22 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
 
         let session = worker.create_stark_job(api_key, &reqs).await?;
 
-        let job = StarkJobEntry {
+        let job = JobEntry {
             id: session.uuid.to_string(),
-            image_id: reqs.img.clone(),
-            input_id: reqs.input.clone(),
-            exec_only: reqs.execute_only,
+            job_type: JobType::Stark,
             worker_id: worker_id.clone(),
+            user_id: api_key.to_string(),
             state: JobState::Running,
             last_update: None,
             retries: 0,
+            image_id: Some(reqs.img.clone()),
+            input_id: Some(reqs.input.clone()),
+            exec_only: Some(reqs.execute_only),
+            session_id: None,
         };
 
         self.db
-            .new_stark_job(&job)
+            .new_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -215,18 +217,22 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
 
         let session = worker.create_snark_job(api_key, &reqs).await?;
 
-        let job = SnarkJobEntry {
+        let job = JobEntry {
             id: session.uuid.to_string(),
-            session_id: reqs.session_id.clone(),
-            compression_type: CompressType::Groth16,
+            job_type: JobType::Groth16,
             worker_id: worker_id.clone(),
+            user_id: api_key.to_string(),
             state: JobState::Running,
             last_update: None,
             retries: 0,
+            image_id: None,
+            input_id: None,
+            exec_only: None,
+            session_id: Some(reqs.session_id.clone()),
         };
 
         self.db
-            .new_snark_job(&job)
+            .new_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -253,18 +259,22 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
 
         let session = worker.create_snark_job(api_key, &reqs).await?;
 
-        let job = SnarkJobEntry {
+        let job = JobEntry {
             id: session.uuid.to_string(),
-            session_id: reqs.session_id.clone(),
-            compression_type: CompressType::Blake3Groth16,
+            job_type: JobType::Groth16Blake3,
             worker_id: worker_id.clone(),
+            user_id: api_key.to_string(),
             state: JobState::Running,
             last_update: None,
             retries: 0,
+            image_id: None,
+            input_id: None,
+            exec_only: None,
+            session_id: Some(reqs.session_id.clone()),
         };
 
         self.db
-            .new_snark_job(&job)
+            .new_job(&job)
             .await
             .context("Failed to insert job into database")?;
 
@@ -286,7 +296,7 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
         api_key: &str,
         job_id: &str,
     ) -> Result<SessionStatusRes, anyhow::Error> {
-        let job = self.db.get_stark_job(job_id).await?;
+        let job = self.db.get_job(job_id).await?;
 
         let map = self.workers.read().await;
         let worker = map.get(&job.worker_id).ok_or(anyhow!("Worker not found"))?;
@@ -301,7 +311,7 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
         api_key: &str,
         job_id: &str,
     ) -> Result<SnarkStatusRes, anyhow::Error> {
-        let job = self.db.get_snark_job(job_id).await?;
+        let job = self.db.get_job(job_id).await?;
 
         let map = self.workers.read().await;
         let worker = map.get(&job.worker_id).ok_or(anyhow!("Worker not found"))?;
@@ -315,17 +325,16 @@ impl<W: WorkerTrait + Sync + Send + Clone + 'static> WorkerManager<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::HanchoSQLiteDB;
     use crate::worker_manager::worker::mock_worker::MockWorker;
     use anyhow::Result;
-    use bonsai_sdk::responses::CreateSessRes;
-    use httpmock::Method::{GET, POST};
-    use httpmock::{Mock, MockServer};
     use sqlx::SqlitePool;
 
     #[sqlx::test]
     async fn register_worker(pool: SqlitePool) -> Result<()> {
-        let db = HanchoDB::from(&pool).await?;
-        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
+        let db = HanchoSQLiteDB::from(&pool).await?;
+        let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
+            WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -335,7 +344,7 @@ mod tests {
 
         wm.register_worker(&worker_config).await?;
 
-        let workers = db.get_all_workers().await?;
+        let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
         assert_eq!(workers.first().unwrap().id, worker_config.id);
 
@@ -344,8 +353,9 @@ mod tests {
 
     #[sqlx::test]
     async fn select_worker(pool: SqlitePool) -> Result<()> {
-        let db = HanchoDB::from(&pool).await?;
-        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
+        let db = HanchoSQLiteDB::from(&pool).await?;
+        let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
+            WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -398,8 +408,9 @@ mod tests {
 
     #[sqlx::test]
     async fn get_stark_status(pool: SqlitePool) -> Result<()> {
-        let db = HanchoDB::from(&pool).await?;
-        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
+        let db = HanchoSQLiteDB::from(&pool).await?;
+        let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
+            WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -426,8 +437,9 @@ mod tests {
 
     #[sqlx::test]
     async fn get_snark_status(pool: SqlitePool) -> Result<()> {
-        let db = HanchoDB::from(&pool).await?;
-        let wm: WorkerManager<MockWorker> = WorkerManager::new(Arc::new(db.clone())).await?;
+        let db = HanchoSQLiteDB::from(&pool).await?;
+        let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
+            WorkerManager::new(Arc::new(db.clone())).await?;
 
         let worker1_config = WorkerConfig {
             id: "worker1".to_string(),

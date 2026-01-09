@@ -1,5 +1,6 @@
 use crate::api::capture_http_request_metrics;
 use crate::api::rest_api::{AppError, AppState};
+use crate::db::HanchoSQLiteDB;
 use crate::worker_manager::worker::{Worker, WorkerConfig};
 use anyhow::{Context, Result};
 use axum::extract::State;
@@ -25,7 +26,7 @@ async fn register_worker(
 pub const WORKER_STATUS_PATH: &str = "/workers/status";
 async fn get_worker_statuses(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<Worker>>, AppError> {
+) -> Result<Json<Vec<Worker<HanchoSQLiteDB>>>, AppError> {
     let workers = state.worker_manager.get_all_workers().await;
 
     Ok(Json(workers))

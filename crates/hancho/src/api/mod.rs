@@ -1,4 +1,4 @@
-use crate::db::HanchoDB;
+use crate::db::HanchoSQLiteDB;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
 use crate::worker_manager::WorkerManager;
@@ -64,8 +64,8 @@ pub struct ApiArgs {
 
 pub struct AppState {
     s3_client: S3Client,
-    worker_manager: Arc<WorkerManager<Worker>>,
-    db: Arc<HanchoDB>,
+    worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
+    db: Arc<HanchoSQLiteDB>,
     metrics: Arc<Metrics>,
     exec_timeout: i32,
     exec_retries: i32,
@@ -76,8 +76,8 @@ pub struct AppState {
 impl AppState {
     pub async fn new(
         args: &ApiArgs,
-        worker_manager: Arc<WorkerManager<Worker>>,
-        db: Arc<HanchoDB>,
+        worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
+        db: Arc<HanchoSQLiteDB>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
@@ -105,8 +105,8 @@ impl AppState {
 
 pub async fn run(
     args: &ApiArgs,
-    worker_manager: Arc<WorkerManager<Worker>>,
-    db: Arc<HanchoDB>,
+    worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
+    db: Arc<HanchoSQLiteDB>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
     let app_state = AppState::new(args, worker_manager, db, metrics)

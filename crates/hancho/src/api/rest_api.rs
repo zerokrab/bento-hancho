@@ -1,5 +1,7 @@
 pub(crate) use crate::api::AppState;
 use crate::api::capture_http_request_metrics;
+use crate::db::HanchoDB;
+use crate::db::types::ExecStats;
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
@@ -18,8 +20,7 @@ use prometheus_client::encoding::text::encode;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use taskdb::JobState::{Done, Failed, Running};
-use taskdb::TaskDbErr;
+use taskdb::{JobState, TaskDbErr};
 use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::s3::{
@@ -361,7 +362,7 @@ async fn stark_status(
 
     let job_entry = state
         .db
-        .get_stark_job(&job_id)
+        .get_job(&job_id)
         .await
         .context("Failed to lookup job in database")?;
 
@@ -373,10 +374,10 @@ async fn stark_status(
     match status.status.as_ref() {
         "RUNNING" => Ok(Json(status)),
         "SUCCEEDED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_stark_job_status(&job_id, Done)
+                    .update_job_status(&job_id, JobState::Done)
                     .await
                     .context("Failed to update job status")?;
 
@@ -384,15 +385,22 @@ async fn stark_status(
                     .stats
                     .as_ref()
                     .context("Stark status missing stats")?;
+
+                let exec_stats = ExecStats {
+                    image_id: job_entry
+                        .image_id
+                        .ok_or(AppError::InternalErr(anyhow!("Job missing image_id")))?,
+                    input_id: job_entry
+                        .input_id
+                        .ok_or(AppError::InternalErr(anyhow!("Job missing input_id")))?,
+                    cycle_count: stats.cycles as i32,
+                    segments: stats.segments as i32,
+                    total_cycles: stats.total_cycles as i32,
+                };
+
                 state
                     .db
-                    .new_exec_stats(
-                        job_entry.image_id,
-                        job_entry.input_id,
-                        stats.cycles as i32,
-                        stats.segments as i32,
-                        stats.total_cycles as i32,
-                    )
+                    .new_exec_stats(&exec_stats)
                     .await
                     .context("Failed to store exec stats")?;
             }
@@ -400,10 +408,10 @@ async fn stark_status(
             Ok(Json(status))
         }
         "FAILED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_stark_job_status(&job_id, Failed)
+                    .update_job_status(&job_id, JobState::Failed)
                     .await
                     .context("Failed to update job status")?;
             }
@@ -533,7 +541,7 @@ async fn blake3_groth16_status(
 
     let job_entry = state
         .db
-        .get_snark_job(&job_id)
+        .get_job(&job_id)
         .await
         .context("Failed to lookup job in database")?;
 
@@ -546,10 +554,10 @@ async fn blake3_groth16_status(
     match status.status.as_ref() {
         "RUNNING" => Ok(Json(status)),
         "SUCCEEDED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_snark_job_status(&job_id, Done)
+                    .update_job_status(&job_id, JobState::Done)
                     .await
                     .context("Failed to update job status")?;
             }
@@ -557,10 +565,10 @@ async fn blake3_groth16_status(
             Ok(Json(status))
         }
         "FAILED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_snark_job_status(&job_id, Failed)
+                    .update_job_status(&job_id, JobState::Failed)
                     .await
                     .context("Failed to update job status")?;
             }
@@ -583,7 +591,7 @@ async fn groth16_status(
     let job_id = job_id.to_string();
     let job_entry = state
         .db
-        .get_snark_job(&job_id)
+        .get_job(&job_id)
         .await
         .context("Failed to lookup job in database")?;
 
@@ -595,10 +603,10 @@ async fn groth16_status(
     match status.status.as_ref() {
         "RUNNING" => Ok(Json(status)),
         "SUCCEEDED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_snark_job_status(&job_id, Done)
+                    .update_job_status(&job_id, JobState::Done)
                     .await
                     .context("Failed to update job status")?;
             }
@@ -606,10 +614,10 @@ async fn groth16_status(
             Ok(Json(status))
         }
         "FAILED" => {
-            if job_entry.state == Running {
+            if job_entry.state == JobState::Running {
                 state
                     .db
-                    .update_snark_job_status(&job_id, Failed)
+                    .update_job_status(&job_id, JobState::Failed)
                     .await
                     .context("Failed to update job status")?;
             }

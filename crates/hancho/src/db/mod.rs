@@ -1,9 +1,9 @@
-use crate::db::types::{ExecStats, JobEntry};
+use crate::db::types::{ExecStats, JobEntry, JobParams};
 use crate::worker_manager::worker::WorkerConfig;
 use async_trait::async_trait;
 use chrono::Utc;
 use errors::DbError;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use std::str::FromStr;
 use taskdb::JobState;
 
@@ -95,23 +95,27 @@ impl HanchoDB for HanchoSQLiteDB {
             return Err(DbError::DuplicateJobId(job.id.clone()));
         }
 
-        sqlx::query(
-            r#"
-                    INSERT INTO jobs
-                        (id, job_type, worker_id, user_id, state, last_update, retries, image_id, input_id, exec_only)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                "#,
-        )
+        let (job_type, job_params) = match &job.params {
+            JobParams::Stark(params) => (
+                "Stark",
+                serde_json::to_string(&params).expect("Failed to serialize stark params"),
+            ),
+            JobParams::Snark(params) => (
+                "Snark",
+                serde_json::to_string(&params).expect("Failed to serialize snark params"),
+            ),
+        };
+
+        sqlx::query("INSERT INTO jobs (id, worker_id, user_id, job_type, state, created_at, last_update, retries, params) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(&job.id)
-            .bind(&job.job_type)
             .bind(&job.worker_id)
             .bind(&job.user_id)
+            .bind(&job_type)
             .bind(&job.state)
+            .bind(&job.created_at)
             .bind(&job.last_update)
             .bind(job.retries)
-            .bind(&job.image_id)
-            .bind(&job.input_id)
-            .bind(job.exec_only)
+            .bind(&job_params)
             .execute(&self.pool)
             .await?;
 
@@ -119,33 +123,46 @@ impl HanchoDB for HanchoSQLiteDB {
     }
 
     async fn get_job(&self, job_id: &str) -> Result<JobEntry, DbError> {
-        let res = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
+        let row = sqlx::query("SELECT * FROM jobs WHERE id = $1")
             .bind(&job_id)
             .fetch_optional(&self.pool)
             .await?;
 
-        res.ok_or(DbError::JobNotFound(job_id.to_string()))
+        let job = match row {
+            Some(row) => JobEntry::from_row(&row),
+            None => return Err(DbError::JobNotFound(job_id.to_string())),
+        };
+
+        Ok(job)
     }
 
     async fn get_worker_running_jobs(&self, worker_id: &str) -> Result<Vec<JobEntry>, DbError> {
-        let res: Vec<JobEntry> =
-            sqlx::query_as("SELECT * FROM jobs WHERE worker_id = $1 AND state = 'running'")
+        let res: Vec<SqliteRow> =
+            sqlx::query("SELECT * FROM jobs WHERE worker_id = $1 AND state = 'running'")
                 .bind(worker_id)
                 .fetch_all(&self.pool)
                 .await?;
 
-        Ok(res)
+        let jobs: Vec<JobEntry> = res
+            .into_iter()
+            .map(|row| JobEntry::from_row(&row))
+            .collect();
+
+        Ok(jobs)
     }
 
     async fn update_job_status(&self, job_id: &str, state: JobState) -> Result<(), DbError> {
         let mut tx = self.pool.begin().await?;
 
-        let res: Option<JobEntry> = sqlx::query_as("SELECT * FROM jobs WHERE id = $1")
-            .bind(job_id)
-            .fetch_optional(&mut *tx)
+        let row = sqlx::query("SELECT * FROM jobs WHERE id = $1")
+            .bind(&job_id)
+            .fetch_optional(&self.pool)
             .await?;
 
-        let job = res.ok_or_else(|| DbError::JobNotFound(String::from(job_id)))?;
+        let job = match row {
+            Some(row) => JobEntry::from_row(&row),
+            None => return Err(DbError::JobNotFound(job_id.to_string())),
+        };
 
         if job.state != state {
             let timestamp = Utc::now();
@@ -180,12 +197,15 @@ impl HanchoDB for HanchoSQLiteDB {
             return Err(DbError::WorkerAlreadyExists(config.id.to_string()));
         }
 
-        sqlx::query("INSERT INTO workers (id, api_url, taskdb_url) VALUES ($1, $2, $3)")
-            .bind(&config.id)
-            .bind(&config.api_url)
-            .bind(&config.taskdb_url)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO workers (id, api_url, taskdb_url, max_mhz) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(&config.id)
+        .bind(&config.api_url)
+        .bind(&config.taskdb_url)
+        .bind(&config.max_mhz)
+        .execute(&self.pool)
+        .await?;
 
         Ok(())
     }

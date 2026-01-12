@@ -1,7 +1,7 @@
 pub(crate) use crate::api::AppState;
 use crate::api::capture_http_request_metrics;
 use crate::db::HanchoDB;
-use crate::db::types::ExecStats;
+use crate::db::types::{ExecStats, JobParams};
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
@@ -386,23 +386,28 @@ async fn stark_status(
                     .as_ref()
                     .context("Stark status missing stats")?;
 
-                let exec_stats = ExecStats {
-                    image_id: job_entry
-                        .image_id
-                        .ok_or(AppError::InternalErr(anyhow!("Job missing image_id")))?,
-                    input_id: job_entry
-                        .input_id
-                        .ok_or(AppError::InternalErr(anyhow!("Job missing input_id")))?,
-                    cycle_count: stats.cycles as i32,
-                    segments: stats.segments as i32,
-                    total_cycles: stats.total_cycles as i32,
-                };
+                match job_entry.params {
+                    JobParams::Stark(params) => {
+                        let exec_stats = ExecStats {
+                            image_id: params.image_id,
+                            input_id: params.input_id,
+                            cycle_count: stats.cycles as i32,
+                            segments: stats.segments as i32,
+                            total_cycles: stats.total_cycles as i32,
+                        };
 
-                state
-                    .db
-                    .new_exec_stats(&exec_stats)
-                    .await
-                    .context("Failed to store exec stats")?;
+                        state
+                            .db
+                            .new_exec_stats(&exec_stats)
+                            .await
+                            .context("Failed to store exec stats")?;
+                    }
+                    JobParams::Snark(_) => {
+                        return Err(AppError::InternalErr(anyhow!(
+                            "Job is snark, expected stark"
+                        )));
+                    }
+                }
             }
 
             Ok(Json(status))

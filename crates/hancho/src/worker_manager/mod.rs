@@ -1,5 +1,5 @@
 use crate::db::HanchoDB;
-use crate::db::types::{JobEntry, JobType};
+use crate::db::types::{JobEntry, JobParams, SnarkParams, StarkParams};
 use crate::metrics::Metrics;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
@@ -8,10 +8,12 @@ use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
+use workflow_common::CompressType;
 
 pub(crate) mod taskdb_ext;
 pub(crate) mod worker;
@@ -155,16 +157,18 @@ where
 
         let job = JobEntry {
             id: session.uuid.to_string(),
-            job_type: JobType::Stark,
             worker_id: worker_id.clone(),
             user_id: api_key.to_string(),
             state: JobState::Running,
+            created_at: Utc::now(),
             last_update: None,
             retries: 0,
-            image_id: Some(reqs.img.clone()),
-            input_id: Some(reqs.input.clone()),
-            exec_only: Some(reqs.execute_only),
-            session_id: None,
+            params: JobParams::Stark(StarkParams {
+                image_id: reqs.img.clone(),
+                input_id: reqs.input.clone(),
+                assumptions: Default::default(),
+                exec_only: reqs.execute_only,
+            }),
         };
 
         self.db
@@ -197,16 +201,16 @@ where
 
         let job = JobEntry {
             id: session.uuid.to_string(),
-            job_type: JobType::Groth16,
             worker_id: worker_id.clone(),
             user_id: api_key.to_string(),
             state: JobState::Running,
+            created_at: Utc::now(),
             last_update: None,
             retries: 0,
-            image_id: None,
-            input_id: None,
-            exec_only: None,
-            session_id: Some(reqs.session_id.clone()),
+            params: JobParams::Snark(SnarkParams {
+                session_id: reqs.session_id.clone(),
+                compression: CompressType::Groth16,
+            }),
         };
 
         self.db
@@ -239,16 +243,16 @@ where
 
         let job = JobEntry {
             id: session.uuid.to_string(),
-            job_type: JobType::Groth16Blake3,
             worker_id: worker_id.clone(),
             user_id: api_key.to_string(),
             state: JobState::Running,
+            created_at: Utc::now(),
             last_update: None,
             retries: 0,
-            image_id: None,
-            input_id: None,
-            exec_only: None,
-            session_id: Some(reqs.session_id.clone()),
+            params: JobParams::Snark(SnarkParams {
+                session_id: reqs.session_id.clone(),
+                compression: CompressType::Blake3Groth16,
+            }),
         };
 
         self.db

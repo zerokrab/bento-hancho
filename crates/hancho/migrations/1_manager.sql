@@ -6,18 +6,14 @@ CREATE TABLE workers (
 
 CREATE TABLE jobs (
     id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by external users
-    job_type TEXT NOT NULL CHECK(job_type IN ('Stark', 'Groth16', 'Groth16Blake3')),
     worker_id TEXT NOT NULL, -- Worker assigned to initial job
     user_id TEXT NOT NULL, -- AKA api_key, it's complicated...
+    job_type TEXT NOT NULL CHECK(job_type IN ('Stark', 'Snark')),
     state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
+    created_at TEXT NOT NULL,
     last_update TEXT,
     retries INTEGER NOT NULL,
-    -- Stark fields
-    image_id TEXT, -- Image ID
-    input_id TEXT, -- Input ID
-    exec_only BOOLEAN,
-    -- Snark fields
-    session_id TEXT,
+    params TEXT NOT NULL, -- JSON encoded, job type specific parameters
     FOREIGN KEY (worker_id) REFERENCES workers(id)
 );
 

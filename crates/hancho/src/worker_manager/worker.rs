@@ -1,4 +1,5 @@
 use crate::db::HanchoDB;
+use crate::db::types::{ExecStats, JobParams};
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_manager::{WorkerTrait, taskdb_ext};
 use anyhow::{Context, Result};
@@ -16,6 +17,7 @@ pub struct WorkerConfig {
     pub id: String,
     pub api_url: String,
     pub taskdb_url: String,
+    pub max_mhz: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -64,15 +66,6 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
         })
     }
 
-    // #[cfg(test)]
-    // pub fn from(cfg: &WorkerConfig, state: &WorkerJobState, taskdb_pool: PgPool) -> Self {
-    //     Self {
-    //         cfg: cfg.clone(),
-    //         taskdb_pool,
-    //         jobs: state.clone(),
-    //     }
-    // }
-
     fn get_job_count(&self) -> WorkerJobState {
         self.jobs.clone()
     }
@@ -85,14 +78,38 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
             .context("Querying worker running jobs failed")?;
 
         for job in running_jobs {
-            let state = self.fetch_job_status(&job.id, &job.user_id).await?;
-            if state != JobState::Running {
-                // Update db state
-                self.db
-                    .update_job_status(&job.id, JobState::Running)
-                    .await?;
+            let status = self.fetch_job_status(&job.id, &job.user_id).await?;
 
-                // TODO: Trigger retry if necessary
+            match status {
+                JobState::Running => {
+                    // Do nothing
+                }
+                JobState::Done => {
+                    if job.state == JobState::Running {
+                        let exec_stats =
+                            taskdb_ext::get_exec_stats(&self.taskdb_pool, &job.id).await?;
+
+                        match job.params {
+                            JobParams::Stark(params) => {
+                                self.db
+                                    .new_exec_stats(&ExecStats {
+                                        image_id: params.image_id,
+                                        input_id: params.input_id,
+                                        cycle_count: exec_stats.user_cycles as i32,
+                                        segments: exec_stats.segments as i32,
+                                        total_cycles: exec_stats.total_cycles as i32,
+                                    })
+                                    .await?;
+                            }
+                            JobParams::Snark(_) => { /* Do nothing */ }
+                        }
+
+                        self.db.update_job_status(&job.id, status).await?;
+                    }
+                }
+                JobState::Failed => {
+                    self.db.update_job_status(&job.id, status).await?;
+                }
             }
         }
 

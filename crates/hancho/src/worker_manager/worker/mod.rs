@@ -3,9 +3,9 @@ mod taskdb;
 
 use crate::db::HanchoDB;
 use crate::db::types::{ExecStats, JobParams};
-use crate::metrics::worker::{WorkerMetrics};
+use crate::metrics::worker::WorkerMetrics;
+use crate::worker_manager::WorkerTrait;
 use crate::worker_manager::worker::taskdb::TaskDbPool;
-use crate::worker_manager::{WorkerTrait};
 use ::taskdb::JobState;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -15,7 +15,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
-
 
 #[derive(sqlx::FromRow, Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WorkerConfig {

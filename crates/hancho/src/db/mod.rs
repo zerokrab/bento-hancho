@@ -38,18 +38,6 @@ pub trait HanchoDB {
         image_id: &str,
         input_id: &str,
     ) -> Result<Option<ExecStats>, DbError>;
-
-    // async fn new_retry_job(
-    //     &self,
-    //     job_id: &str,
-    //     parent_id: &str,
-    //     state: JobState,
-    //     last_update: Option<String>,
-    // ) -> Result<(), DbError>;
-    //
-    // async fn get_retry_jobs(&self, parent_id: String) -> Result<Vec<RetryJobEntry>, DbError>;
-    //
-    // async fn set_retry_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError>;
 }
 
 impl HanchoSQLiteDB {
@@ -257,59 +245,15 @@ impl HanchoDB for HanchoSQLiteDB {
 
         Ok(res)
     }
-
-    // async fn new_retry_job(
-    //     &self,
-    //     job_id: String,
-    //     parent_id: String,
-    //     state: JobState,
-    //     last_update: Option<String>,
-    // ) -> Result<(), DbError> {
-    //     sqlx::query(
-    //         "INSERT INTO job_retries (id, parent_job, state, last_update) VALUES ($1, $2, $3, $4)",
-    //     )
-    //     .bind(job_id)
-    //     .bind(parent_id)
-    //     .bind(state)
-    //     .bind(last_update)
-    //     .execute(&self.pool)
-    //     .await?;
-    //
-    //     Ok(())
-    // }
-    //
-    // async fn get_retry_jobs(&self, parent_id: String) -> Result<Vec<RetryJobEntry>, DbError> {
-    //     let res: Vec<RetryJobEntry> =
-    //         sqlx::query_as("SELECT * FROM job_retries WHERE parent_job = $1")
-    //             .bind(parent_id.clone())
-    //             .fetch_all(&self.pool)
-    //             .await?;
-    //
-    //     Ok(res)
-    // }
-    //
-    // async fn set_retry_job_state(&self, job_id: String, state: JobState) -> Result<(), DbError> {
-    //     let res = sqlx::query("UPDATE job_retries SET state = $1, last_update = $2 WHERE id = $2")
-    //         .bind(state)
-    //         .bind(job_id.clone())
-    //         .bind(Utc::now())
-    //         .execute(&self.pool)
-    //         .await?;
-    //
-    //     if res.rows_affected() == 0 {
-    //         return Err(DbError::JobNotFound(job_id));
-    //     }
-    //
-    //     Ok(())
-    // }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::db::types::{JobEntry, JobType};
+    use crate::db::types::{ExecStats, JobEntry, JobParams, StarkParams};
     use crate::db::{HanchoDB, HanchoSQLiteDB};
     use crate::worker_manager::worker::WorkerConfig;
     use anyhow::Result;
+    use chrono::Utc;
     use sqlx::SqlitePool;
     use taskdb::JobState;
 
@@ -318,6 +262,25 @@ mod tests {
             id: format!("worker{id}"),
             api_url: format!("http://worker{id}"),
             taskdb_url: format!("postgresql://worker{id}"),
+            max_mhz: 1000,
+        }
+    }
+
+    fn create_running_job(id: &str, worker_id: &str) -> JobEntry {
+        JobEntry {
+            id: id.to_string(),
+            worker_id: worker_id.to_string(),
+            user_id: "".to_string(),
+            state: JobState::Running,
+            created_at: Utc::now(),
+            last_update: None,
+            retries: 0,
+            params: JobParams::Stark(StarkParams {
+                image_id: "".to_string(),
+                input_id: "".to_string(),
+                assumptions: Default::default(),
+                exec_only: false,
+            }),
         }
     }
 
@@ -332,38 +295,14 @@ mod tests {
         db.new_worker(&worker1).await?;
         db.new_worker(&worker2).await?;
 
-        let job1 = JobEntry {
-            id: "job1".to_string(),
-            job_type: JobType::Stark,
-            worker_id: worker1.id.clone(),
-            user_id: "".to_string(),
-            state: JobState::Running,
-            last_update: None,
-            retries: 0,
-            image_id: None,
-            input_id: None,
-            exec_only: None,
-            session_id: None,
-        };
+        let job1 = create_running_job("job1", &worker1.id);
 
         db.new_job(&job1).await?;
 
         let res = db.get_job(&job1.id).await?;
         assert_eq!(res, job1);
 
-        let job2 = JobEntry {
-            id: "job2".to_string(),
-            job_type: JobType::Stark,
-            worker_id: "worker1".to_string(),
-            user_id: "".to_string(),
-            state: JobState::Running,
-            last_update: None,
-            retries: 0,
-            image_id: None,
-            input_id: None,
-            exec_only: None,
-            session_id: None,
-        };
+        let job2 = create_running_job("job2", &worker1.id);
 
         db.new_job(&job2).await?;
 
@@ -383,19 +322,7 @@ mod tests {
 
         db.new_worker(&worker1).await?;
 
-        let job1 = JobEntry {
-            id: "job1".to_string(),
-            job_type: JobType::Stark,
-            worker_id: worker1.id.clone(),
-            user_id: "".to_string(),
-            state: JobState::Running,
-            last_update: None,
-            retries: 0,
-            image_id: None,
-            input_id: None,
-            exec_only: None,
-            session_id: None,
-        };
+        let job1 = create_running_job("job1", &worker1.id);
 
         db.new_job(&job1).await?;
 
@@ -424,6 +351,30 @@ mod tests {
 
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 2);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_and_get_exec_stats(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool).await?;
+
+        let image_id = "image";
+        let input_id = "input";
+
+        let stats = ExecStats {
+            image_id: image_id.to_string(),
+            input_id: input_id.to_string(),
+            cycle_count: 1000,
+            segments: 5,
+            total_cycles: 1100,
+        };
+
+        db.new_exec_stats(&stats).await?;
+
+        let res = db.get_exec_stats(image_id, input_id).await?;
+
+        assert_eq!(res, Some(stats));
 
         Ok(())
     }

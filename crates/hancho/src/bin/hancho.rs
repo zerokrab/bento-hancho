@@ -36,7 +36,8 @@ async fn main() -> Result<()> {
             .context("Failed to initialize database")?,
     );
 
-    let worker_manager = Arc::new(WorkerManager::new(db.clone(), Some(metrics.clone())).await?);
+    let worker_manager =
+        Arc::new(WorkerManager::new(db.clone(), Some(metrics.worker.clone())).await?);
 
     api::run(
         &args.api_args,

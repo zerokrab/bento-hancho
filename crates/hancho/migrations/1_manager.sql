@@ -1,7 +1,8 @@
 CREATE TABLE workers (
     id TEXT NOT NULL PRIMARY KEY,
     api_url TEXT NOT NULL,
-    taskdb_url TEXT NOT NULL
+    taskdb_url TEXT NOT NULL,
+    max_mhz INTEGER NOT NULL
 );
 
 CREATE TABLE jobs (

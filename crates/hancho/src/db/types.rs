@@ -62,7 +62,7 @@ pub struct SnarkParams {
     pub compression: CompressType,
 }
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, PartialEq)]
 pub struct ExecStats {
     pub image_id: String,
     pub input_id: String,

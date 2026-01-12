@@ -1,16 +1,21 @@
+mod bento;
+mod taskdb;
+
 use crate::db::HanchoDB;
 use crate::db::types::{ExecStats, JobParams};
-use crate::metrics::worker::WorkerMetrics;
-use crate::worker_manager::{WorkerTrait, taskdb_ext};
+use crate::metrics::worker::{WorkerMetrics};
+use crate::worker_manager::worker::taskdb::TaskDbPool;
+use crate::worker_manager::{WorkerTrait};
+use ::taskdb::JobState;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
+use bonsai_sdk::non_blocking::{SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::Arc;
-use taskdb::JobState;
-use uuid::Uuid;
+
 
 #[derive(sqlx::FromRow, Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WorkerConfig {
@@ -36,7 +41,7 @@ pub struct Worker<DB> {
     #[serde(skip)]
     db: Arc<DB>,
     #[serde(skip)]
-    taskdb_pool: PgPool,
+    taskdb_pool: TaskDbPool,
     #[serde(skip)]
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -48,15 +53,22 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
         db: Arc<DB>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self> {
-        let pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
+        let pg_pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
             "Failed to connect to worker {} taskdb ({})",
             cfg.id, cfg.taskdb_url
         ))?;
 
+        let taskdb_pool = TaskDbPool::new(cfg.id.clone(), pg_pool, metrics.clone());
+
+        metrics.clone().map(|m| {
+            m.inc_worker_count();
+            m.set_expected_cycles(&cfg.id, cfg.max_mhz);
+        });
+
         Ok(Self {
             cfg: cfg.clone(),
             db,
-            taskdb_pool: pool,
+            taskdb_pool,
             jobs: WorkerJobState {
                 running: 0,
                 completed: 0,
@@ -78,7 +90,10 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
             .context("Querying worker running jobs failed")?;
 
         for job in running_jobs {
-            let status = self.fetch_job_status(&job.id, &job.user_id).await?;
+            let status = self
+                .taskdb_pool
+                .get_job_status(&job.id, &job.user_id)
+                .await?;
 
             match status {
                 JobState::Running => {
@@ -86,8 +101,7 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
                 }
                 JobState::Done => {
                     if job.state == JobState::Running {
-                        let exec_stats =
-                            taskdb_ext::get_exec_stats(&self.taskdb_pool, &job.id).await?;
+                        let exec_stats = self.taskdb_pool.get_exec_stats(&job.id).await?;
 
                         match job.params {
                             JobParams::Stark(params) => {
@@ -105,6 +119,15 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
                         }
 
                         self.db.update_job_status(&job.id, status).await?;
+
+                        let duration = Utc::now() - job.created_at;
+
+                        let actual_mhz =
+                            (exec_stats.total_cycles / 1_000_000) / (duration.num_seconds() as u64);
+
+                        self.metrics
+                            .clone()
+                            .map(|m| m.set_actual_cycles(&self.cfg.id, actual_mhz as u32));
                     }
                 }
                 JobState::Failed => {
@@ -113,7 +136,7 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
             }
         }
 
-        let res = taskdb_ext::get_job_counts(&self.taskdb_pool).await?;
+        let res = self.taskdb_pool.get_job_counts().await?;
         self.jobs.running = res.running;
         self.jobs.completed = res.completed;
         self.jobs.failed = res.completed;
@@ -129,85 +152,23 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
 
         Ok(())
     }
+    // TODO: Update internal job state in each of these methods
     async fn create_stark_job(&self, api_key: &str, reqs: &ProofReq) -> Result<SessionId> {
-        let client = Client::from_parts(
-            self.cfg.api_url.clone(),
-            api_key.to_string(),
-            risc0_zkvm::VERSION,
-        )?;
-
-        let session = client
-            .create_session(
-                reqs.img.clone(),
-                reqs.input.clone(),
-                reqs.assumptions.clone(),
-                reqs.execute_only,
-            )
-            .await
-            .context("Failed to submit job to worker")?;
-
-        Ok(session)
+        bento::create_stark_job(&self.cfg.api_url, api_key, reqs).await
     }
 
     async fn create_snark_job(&self, api_key: &str, reqs: &SnarkReq) -> Result<SnarkId> {
-        let client = Client::from_parts(
-            self.cfg.api_url.clone(),
-            api_key.to_string(),
-            risc0_zkvm::VERSION,
-        )?;
-
-        let session = client
-            .create_snark(reqs.session_id.clone())
-            .await
-            .context("Failed to submit job to worker")?;
-
-        Ok(session)
+        bento::create_snark_job(&self.cfg.api_url, api_key, reqs).await
     }
 
     async fn get_stark_job_status(&self, api_key: &str, job_id: &str) -> Result<SessionStatusRes> {
-        let client = Client::from_parts(
-            self.cfg.api_url.clone(),
-            api_key.to_string(),
-            risc0_zkvm::VERSION,
-        )?;
-
-        let session = SessionId::new(job_id.to_string());
-
-        let status = session
-            .status(&client)
-            .await
-            .context("Failed to get session status from worker")?;
-
-        Ok(status)
+        bento::get_stark_job_status(&self.cfg.api_url, api_key, job_id).await
     }
 
     async fn get_snark_job_status(&self, api_key: &str, job_id: &str) -> Result<SnarkStatusRes> {
-        let client = Client::from_parts(
-            self.cfg.api_url.clone(),
-            api_key.to_string(),
-            risc0_zkvm::VERSION,
-        )?;
-
-        let session = SnarkId::new(job_id.to_string());
-
-        let status = session
-            .status(&client)
-            .await
-            .context("Failed to get session status")?;
-
-        Ok(status)
+        bento::get_snark_job_status(&self.cfg.api_url, api_key, job_id).await
     }
 }
-
-impl<D: HanchoDB + Sync + Send> Worker<D> {
-    async fn fetch_job_status(&self, job_id: &str, user_id: &str) -> Result<JobState> {
-        let job_id = Uuid::parse_str(job_id)?;
-        let state = taskdb::get_job_state(&self.taskdb_pool, &job_id, user_id).await?;
-
-        Ok(state)
-    }
-}
-
 #[cfg(test)]
 pub mod mock_worker {
     use crate::db::HanchoDB;
@@ -232,7 +193,7 @@ pub mod mock_worker {
         async fn new(
             cfg: &WorkerConfig,
             db: Arc<DB>,
-            metrics: Option<Arc<WorkerMetrics>>,
+            _metrics: Option<Arc<WorkerMetrics>>,
         ) -> anyhow::Result<Self>
         where
             Self: Sized,
@@ -255,8 +216,8 @@ pub mod mock_worker {
 
         async fn create_stark_job(
             &self,
-            api_key: &str,
-            reqs: &ProofReq,
+            _api_key: &str,
+            _reqs: &ProofReq,
         ) -> anyhow::Result<SessionId> {
             let uuid = Uuid::new_v4();
 
@@ -267,8 +228,8 @@ pub mod mock_worker {
 
         async fn create_snark_job(
             &self,
-            api_key: &str,
-            reqs: &SnarkReq,
+            _api_key: &str,
+            _reqs: &SnarkReq,
         ) -> anyhow::Result<SnarkId> {
             let uuid = Uuid::new_v4();
             let snark = SnarkId::new(uuid.to_string());
@@ -277,8 +238,8 @@ pub mod mock_worker {
 
         async fn get_stark_job_status(
             &self,
-            api_key: &str,
-            job_id: &str,
+            _api_key: &str,
+            _job_id: &str,
         ) -> anyhow::Result<SessionStatusRes> {
             Ok(SessionStatusRes {
                 status: "RUNNING".to_string(),
@@ -292,8 +253,8 @@ pub mod mock_worker {
 
         async fn get_snark_job_status(
             &self,
-            api_key: &str,
-            job_id: &str,
+            _api_key: &str,
+            _job_id: &str,
         ) -> anyhow::Result<SnarkStatusRes> {
             Ok(SnarkStatusRes {
                 status: "RUNNING".to_string(),

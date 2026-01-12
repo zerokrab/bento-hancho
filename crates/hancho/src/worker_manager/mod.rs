@@ -1,6 +1,5 @@
 use crate::db::HanchoDB;
 use crate::db::types::{JobEntry, JobParams, SnarkParams, StarkParams};
-use crate::metrics::Metrics;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_manager::worker::{WorkerConfig, WorkerJobState};
 use ::taskdb::JobState;
@@ -15,7 +14,6 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 use workflow_common::CompressType;
 
-pub(crate) mod taskdb_ext;
 pub(crate) mod worker;
 
 const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(10);
@@ -41,7 +39,7 @@ type WorkerMap<W> = Arc<RwLock<HashMap<String, W>>>;
 pub struct WorkerManager<W: WorkerTrait<DB>, DB: HanchoDB> {
     db: Arc<DB>,
     workers: WorkerMap<W>,
-    metrics: Option<Arc<Metrics>>,
+    metrics: Option<Arc<WorkerMetrics>>,
 }
 
 impl<W, DB> WorkerManager<W, DB>
@@ -49,14 +47,17 @@ where
     W: WorkerTrait<DB> + Sync + Send + Clone + 'static,
     DB: HanchoDB + Sync + Send,
 {
-    pub async fn new(db: Arc<DB>, metrics: Option<Arc<Metrics>>) -> Result<Self, anyhow::Error> {
+    pub async fn new(
+        db: Arc<DB>,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
 
         let configs = db.get_all_worker_configs().await?;
 
         for cfg in configs {
             let id = cfg.id.clone();
-            let worker_metrics = metrics.clone().map(|m| m.worker.clone());
+            let worker_metrics = metrics.clone();
             let mut worker = W::new(&cfg, db.clone(), worker_metrics).await?;
 
             worker
@@ -74,7 +75,7 @@ where
         })
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
-        let worker_metrics = self.metrics.clone().map(|m| m.worker.clone());
+        let worker_metrics = self.metrics.clone();
         let mut worker: W = W::new(config, self.db.clone(), worker_metrics).await?;
 
         worker
@@ -312,17 +313,22 @@ mod tests {
     use anyhow::Result;
     use sqlx::SqlitePool;
 
+    fn create_worker_config(id: u32) -> WorkerConfig {
+        WorkerConfig {
+            id: format!("worker{id}"),
+            api_url: format!("http://worker{id}"),
+            taskdb_url: format!("postgresql://worker{id}"),
+            max_mhz: 1000,
+        }
+    }
+
     #[sqlx::test]
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
             WorkerManager::new(Arc::new(db.clone()), None).await?;
 
-        let worker_config = WorkerConfig {
-            id: "worker1".to_string(),
-            api_url: "http://worker1".to_string(),
-            taskdb_url: "postgres://worker1".to_string(),
-        };
+        let worker_config = create_worker_config(1);
 
         wm.register_worker(&worker_config).await?;
 
@@ -339,19 +345,11 @@ mod tests {
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
             WorkerManager::new(Arc::new(db.clone()), None).await?;
 
-        let worker1_config = WorkerConfig {
-            id: "worker1".to_string(),
-            api_url: "http://worker1".to_string(),
-            taskdb_url: "postgres://worker1".to_string(),
-        };
+        let worker1_config = create_worker_config(1);
 
         wm.register_worker(&worker1_config).await?;
 
-        let worker2_config = WorkerConfig {
-            id: "worker2".to_string(),
-            api_url: "http://worker2".to_string(),
-            taskdb_url: "postgres://worker2".to_string(),
-        };
+        let worker2_config = create_worker_config(2);
 
         wm.register_worker(&worker2_config).await?;
 
@@ -394,11 +392,7 @@ mod tests {
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
             WorkerManager::new(Arc::new(db.clone()), None).await?;
 
-        let worker1_config = WorkerConfig {
-            id: "worker1".to_string(),
-            api_url: "http://worker1".to_string(),
-            taskdb_url: "postgres://worker1".to_string(),
-        };
+        let worker1_config = create_worker_config(1);
 
         wm.register_worker(&worker1_config).await?;
 
@@ -423,11 +417,7 @@ mod tests {
         let wm: WorkerManager<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
             WorkerManager::new(Arc::new(db.clone()), None).await?;
 
-        let worker1_config = WorkerConfig {
-            id: "worker1".to_string(),
-            api_url: "http://worker1".to_string(),
-            taskdb_url: "postgres://worker1".to_string(),
-        };
+        let worker1_config = create_worker_config(1);
 
         wm.register_worker(&worker1_config).await?;
 

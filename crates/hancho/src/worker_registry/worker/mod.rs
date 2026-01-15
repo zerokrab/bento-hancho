@@ -176,10 +176,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
                     exec_cycle_limit: params.exec_cycle_limit,
                 };
 
-                let session =
-                    bento::create_stark_job(&self.cfg.api_url, &job.user_id, &reqs).await?;
-
-                session.uuid
+                bento::create_stark_job(&self.cfg.api_url, &job.user_id, &reqs).await?
             }
 
             JobParams::Snark(params) => {
@@ -187,19 +184,8 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
                     session_id: params.session_id,
                 };
 
-                match params.compression {
-                    CompressType::Groth16 => {
-                        let res =
-                            bento::create_snark_job(&self.cfg.api_url, &job.user_id, &reqs).await?;
-                        res.uuid
-                    }
-                    CompressType::Blake3Groth16 => {
-                        todo!("Blake3Groth16 compression not yet supported");
-                    }
-                    _ => {
-                        return Err(anyhow!("Unexpected compression type"));
-                    }
-                }
+                bento::create_snark_job(&self.cfg.api_url, &job.user_id, params.compression, &reqs)
+                    .await?
             }
         };
 

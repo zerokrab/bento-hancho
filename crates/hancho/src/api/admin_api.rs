@@ -25,8 +25,8 @@ async fn register_worker(
 pub const WORKER_STATUS_PATH: &str = "/workers/status";
 async fn get_worker_statuses(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<Worker<HanchoSQLiteDB>>>, AppError> {
-    let workers = state.worker_registry.get_all_workers().await;
+) -> Result<Json<Vec<String>>, AppError> {
+    let workers = state.worker_registry.get_workers_json().await?;
 
     Ok(Json(workers))
 }

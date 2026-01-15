@@ -8,6 +8,7 @@ use crate::worker_registry::worker::WorkerTrait;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
+use serde::Serialize;
 use std::sync::Arc;
 use taskdb::JobState;
 use tokio::spawn;
@@ -34,8 +35,10 @@ pub struct JobQueue<DB: HanchoDB, W: WorkerTrait<DB>> {
     job_updates: Option<Receiver<JobUpdate>>,
 }
 
-impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 'static>
-    JobQueue<DB, W>
+impl<DB, W> JobQueue<DB, W>
+where
+    DB: HanchoDB + Send + Sync + 'static,
+    W: WorkerTrait<DB> + Send + Sync + Serialize + 'static,
 {
     pub fn new(
         db: Arc<DB>,

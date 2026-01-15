@@ -4,6 +4,7 @@ use crate::job_queue::JobUpdate;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -21,7 +22,7 @@ pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
 
 impl<W, DB> WorkerRegistry<W, DB>
 where
-    W: WorkerTrait<DB> + Sync + Send + 'static,
+    W: WorkerTrait<DB> + Sync + Send + Serialize + 'static,
     DB: HanchoDB + Sync + Send,
 {
     pub async fn new(
@@ -118,8 +119,14 @@ where
         Ok(worker_id.clone())
     }
 
-    pub async fn get_all_workers(&self) -> Vec<W> {
-        todo!()
+    pub async fn get_workers_json(&self) -> Result<Vec<String>> {
+        let map = self.workers.read().await;
+        let mut res = vec![];
+        for (_, worker) in map.iter() {
+            res.push(serde_json::to_string(&worker)?);
+        }
+
+        Ok(res)
     }
 
     pub async fn allocate_job(&self, job_id: &JobRequestId) -> Result<()> {

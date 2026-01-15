@@ -148,8 +148,11 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
                     job_updates.clone(),
                     metrics.clone(),
                 )
-                .await {
-                    Ok(_) => {tracing::debug!("Worker {} job state refreshed", worker_id);}
+                .await
+                {
+                    Ok(_) => {
+                        tracing::debug!("Worker {} job state refreshed", worker_id);
+                    }
                     Err(e) => tracing::error!("Failed to refresh worker job state: {}", e),
                 }
                 interval.tick().await;

@@ -1,18 +1,32 @@
-use crate::db::HanchoDB;
 use crate::db::types::{BentoUuid, JobRequestId};
+use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::JobUpdate;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::{WorkerConfig, WorkerJobState, WorkerTrait};
 use async_trait::async_trait;
+use serde::Serialize;
+use serde::ser::SerializeStruct;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
 
-#[derive(Clone)]
+#[derive(Clone, Serialize)]
 pub struct MockWorker<DB> {
     cfg: WorkerConfig,
     jobs: WorkerJobState,
     db: Arc<DB>,
+}
+
+impl Serialize for MockWorker<HanchoSQLiteDB> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut state = serializer.serialize_struct("MockWorker", 2)?;
+        state.serialize_field("id", &self.cfg.id)?;
+        state.serialize_field("running_jobs", &self.jobs.running)?;
+        state.end()
+    }
 }
 
 #[async_trait]

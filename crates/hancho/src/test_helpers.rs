@@ -5,6 +5,7 @@ use crate::db::types::{
 use crate::worker_registry::WorkerRegistry;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::Result;
+use serde::Serialize;
 use std::sync::Once;
 use taskdb::JobState;
 use uuid::Uuid;
@@ -23,7 +24,7 @@ pub fn init_logger() {
 pub async fn init_worker<W, DB>(id: &str, register: &WorkerRegistry<W, DB>) -> Result<WorkerConfig>
 where
     DB: HanchoDB + Send + Sync,
-    W: WorkerTrait<DB> + Send + Sync + 'static,
+    W: WorkerTrait<DB> + Send + Sync + Serialize + 'static,
 {
     let config = WorkerConfig {
         id: format!("worker{id}"),

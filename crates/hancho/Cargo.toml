@@ -16,7 +16,10 @@ path = "src/bin/hancho-client.rs"
 anyhow = "1.0.100"
 async-trait = "0.1.89"
 axum = "0.7"
-bonsai-sdk = { version = "1.4.1", features = ["non_blocking"] }
+bonsai-sdk = { git = "https://github.com/risc0/risc0", branch = "flaub/shrink-bitvm2", features = [
+    "non_blocking",
+    "shrink_bitvm2",
+] }
 chrono = "0.4.42"
 clap = { version = "4.5.51", features = ["derive", "env"] }
 hex = "0.4.3"

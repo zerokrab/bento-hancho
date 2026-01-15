@@ -1,11 +1,13 @@
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
-use crate::worker_manager::worker::WorkerJobState;
+use crate::worker_registry::worker::WorkerJobState;
 use anyhow::Context;
 use sqlx::PgPool;
 use std::sync::Arc;
 use taskdb::JobState;
 use uuid::Uuid;
 use workflow_common::ExecutorResp;
+
+const DEFAULT_USER_ID: &str = "";
 
 #[derive(Clone)]
 pub struct TaskDbPool {
@@ -23,13 +25,13 @@ impl TaskDbPool {
         }
     }
 
-    pub async fn get_job_status(&self, job_id: &str, user_id: &str) -> anyhow::Result<JobState> {
+    pub async fn get_job_state(&self, job_id: &str) -> anyhow::Result<JobState> {
         let job_id = Uuid::parse_str(job_id)?;
 
         let row: JobState = sqlx_execute_with_metrics(
             sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
                 .bind(&job_id)
-                .bind(user_id)
+                .bind(DEFAULT_USER_ID)
                 .fetch_one(&self.pool),
             self.metrics.clone(),
             &self.worker_id,

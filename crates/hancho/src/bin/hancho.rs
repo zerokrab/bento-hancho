@@ -2,8 +2,9 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use hancho::api;
 use hancho::db::HanchoSQLiteDB;
+use hancho::job_queue::JobQueue;
 use hancho::metrics::Metrics;
-use hancho::worker_manager::WorkerManager;
+use hancho::worker_registry::WorkerRegistry;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
@@ -36,13 +37,21 @@ async fn main() -> Result<()> {
             .context("Failed to initialize database")?,
     );
 
-    let worker_manager =
-        Arc::new(WorkerManager::new(db.clone(), Some(metrics.worker.clone())).await?);
+    let (updates_tx, updates_rx) = tokio::sync::mpsc::channel(100);
+
+    let worker_registry =
+        Arc::new(WorkerRegistry::new(db.clone(), updates_tx, Some(metrics.worker.clone())).await?);
+
+    let job_queue = Arc::new(JobQueue::new(
+        db.clone(),
+        worker_registry.clone(),
+        updates_rx,
+    ));
 
     api::run(
         &args.api_args,
-        worker_manager.clone(),
-        db.clone(),
+        job_queue,
+        worker_registry.clone(),
         metrics.clone(),
     )
     .await?;

@@ -1,8 +1,9 @@
 use crate::db::HanchoSQLiteDB;
+use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
-use crate::worker_manager::WorkerManager;
-use crate::worker_manager::worker::Worker;
+use crate::worker_registry::WorkerRegistry;
+use crate::worker_registry::worker::Worker;
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -64,8 +65,8 @@ pub struct ApiArgs {
 
 pub struct AppState {
     s3_client: S3Client,
-    worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
-    db: Arc<HanchoSQLiteDB>,
+    job_queue: Arc<JobQueue<HanchoSQLiteDB, Worker<HanchoSQLiteDB>>>,
+    worker_registry: Arc<WorkerRegistry<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
     metrics: Arc<Metrics>,
     exec_timeout: i32,
     exec_retries: i32,
@@ -76,8 +77,8 @@ pub struct AppState {
 impl AppState {
     pub async fn new(
         args: &ApiArgs,
-        worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
-        db: Arc<HanchoSQLiteDB>,
+        job_queue: Arc<JobQueue<HanchoSQLiteDB, Worker<HanchoSQLiteDB>>>,
+        worker_registry: Arc<WorkerRegistry<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
@@ -92,8 +93,8 @@ impl AppState {
 
         Ok(Arc::new(Self {
             s3_client,
-            worker_manager,
-            db,
+            job_queue,
+            worker_registry,
             metrics,
             exec_timeout: args.exec_timeout,
             exec_retries: args.exec_retries,
@@ -105,11 +106,11 @@ impl AppState {
 
 pub async fn run(
     args: &ApiArgs,
-    worker_manager: Arc<WorkerManager<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
-    db: Arc<HanchoSQLiteDB>,
+    job_queue: Arc<JobQueue<HanchoSQLiteDB, Worker<HanchoSQLiteDB>>>,
+    worker_registry: Arc<WorkerRegistry<Worker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
-    let app_state = AppState::new(args, worker_manager, db, metrics)
+    let app_state = AppState::new(args, job_queue, worker_registry, metrics)
         .await
         .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)

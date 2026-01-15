@@ -1,7 +1,6 @@
 pub(crate) use crate::api::AppState;
 use crate::api::capture_http_request_metrics;
-use crate::db::HanchoDB;
-use crate::db::types::{ExecStats, JobParams};
+use crate::db::types::{JobStatus};
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
@@ -20,9 +19,10 @@ use prometheus_client::encoding::text::encode;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use taskdb::{JobState, TaskDbErr};
+use taskdb::TaskDbErr;
 use thiserror::Error;
 use uuid::Uuid;
+use workflow_common::CompressType;
 use workflow_common::s3::{
     BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
     PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
@@ -341,7 +341,7 @@ async fn prove_stark(
     Json(stark_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
-        .worker_manager
+        .job_queue
         .create_stark_job(&stark_req, &api_key)
         .await
         .context("Failed to create new start job")?;
@@ -360,72 +360,22 @@ async fn stark_status(
 ) -> Result<Json<SessionStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
-    let job_entry = state
-        .db
-        .get_job(&job_id)
-        .await
-        .context("Failed to lookup job in database")?;
+    let status = state.job_queue.get_job_status(&job_id).await?;
 
-    let status = state
-        .worker_manager
-        .get_stark_job_status(&api_key, &job_id)
-        .await?;
-
-    match status.status.as_ref() {
-        "RUNNING" => Ok(Json(status)),
-        "SUCCEEDED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Done)
-                    .await
-                    .context("Failed to update job status")?;
-
-                let stats = status
-                    .stats
-                    .as_ref()
-                    .context("Stark status missing stats")?;
-
-                match job_entry.params {
-                    JobParams::Stark(params) => {
-                        let exec_stats = ExecStats {
-                            image_id: params.image_id,
-                            input_id: params.input_id,
-                            cycle_count: stats.cycles as i32,
-                            segments: stats.segments as i32,
-                            total_cycles: stats.total_cycles as i32,
-                        };
-
-                        state
-                            .db
-                            .new_exec_stats(&exec_stats)
-                            .await
-                            .context("Failed to store exec stats")?;
-                    }
-                    JobParams::Snark(_) => {
-                        return Err(AppError::InternalErr(anyhow!(
-                            "Job is snark, expected stark"
-                        )));
-                    }
-                }
-            }
-
-            Ok(Json(status))
-        }
-        "FAILED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Failed)
-                    .await
-                    .context("Failed to update job status")?;
-            }
-
-            Ok(Json(status))
-        }
-        status => Err(AppError::InternalErr(anyhow!(
-            "unexpected job status: {status}"
-        ))),
+    match status {
+        JobStatus::Stark(status) => Ok(Json(SessionStatusRes {
+            status: status.status,
+            receipt_url: status.receipt_url,
+            error_msg: status.error_msg,
+            state: status.state,
+            elapsed_time: status.elapsed_time,
+            stats: status.stats.map(|s| bonsai_sdk::responses::SessionStats {
+                segments: s.segments,
+                total_cycles: s.total_cycles,
+                cycles: s.cycles,
+            }),
+        })),
+        _ => Err(AppError::InternalErr(anyhow!("Job is not a stark job"))),
     }
 }
 
@@ -508,8 +458,8 @@ async fn prove_groth16(
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
-        .worker_manager
-        .create_groth16_job(&start_req, &api_key)
+        .job_queue
+        .create_groth16_job(&start_req, CompressType::Groth16, &api_key)
         .await
         .context("Failed to create new groth16 job")?;
 
@@ -525,8 +475,8 @@ async fn prove_blake3_groth16(
     Json(snark_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
-        .worker_manager
-        .create_blake3_groth16_job(&snark_req, &api_key)
+        .job_queue
+        .create_groth16_job(&snark_req, CompressType::Blake3Groth16, &api_key)
         .await
         .context("Failed to create new blake3_groth16 job")?;
 
@@ -544,45 +494,19 @@ async fn blake3_groth16_status(
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
-    let job_entry = state
-        .db
-        .get_job(&job_id)
-        .await
-        .context("Failed to lookup job in database")?;
-
     let status = state
-        .worker_manager
-        .get_snark_job_status(&api_key, &job_id)
+        .job_queue
+        .get_job_status(&job_id)
         .await
         .context("Failed to get job status")?;
 
-    match status.status.as_ref() {
-        "RUNNING" => Ok(Json(status)),
-        "SUCCEEDED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Done)
-                    .await
-                    .context("Failed to update job status")?;
-            }
-
-            Ok(Json(status))
-        }
-        "FAILED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Failed)
-                    .await
-                    .context("Failed to update job status")?;
-            }
-
-            Ok(Json(status))
-        }
-        status => Err(AppError::InternalErr(anyhow!(
-            "unexpected job status: {status}"
-        ))),
+    match status {
+        JobStatus::Snark(status) => Ok(Json(SnarkStatusRes {
+            status: status.status,
+            output: status.output,
+            error_msg: status.error_msg,
+        })),
+        _ => Err(AppError::InternalErr(anyhow!("Job is not a snark job"))),
     }
 }
 
@@ -594,44 +518,20 @@ async fn groth16_status(
     Host(hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
-    let job_entry = state
-        .db
-        .get_job(&job_id)
-        .await
-        .context("Failed to lookup job in database")?;
 
     let status = state
-        .worker_manager
-        .get_snark_job_status(&api_key, &job_id)
+        .job_queue
+        .get_job_status(&job_id)
         .await
         .context("Failed to get job status")?;
-    match status.status.as_ref() {
-        "RUNNING" => Ok(Json(status)),
-        "SUCCEEDED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Done)
-                    .await
-                    .context("Failed to update job status")?;
-            }
 
-            Ok(Json(status))
-        }
-        "FAILED" => {
-            if job_entry.state == JobState::Running {
-                state
-                    .db
-                    .update_job_status(&job_id, JobState::Failed)
-                    .await
-                    .context("Failed to update job status")?;
-            }
-
-            Ok(Json(status))
-        }
-        status => Err(AppError::InternalErr(anyhow!(
-            "unexpected job status: {status}"
-        ))),
+    match status {
+        JobStatus::Snark(status) => Ok(Json(SnarkStatusRes {
+            status: status.status,
+            output: status.output,
+            error_msg: status.error_msg,
+        })),
+        _ => Err(AppError::InternalErr(anyhow!("Job is not a snark job"))),
     }
 }
 

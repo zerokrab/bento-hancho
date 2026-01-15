@@ -1,3 +1,4 @@
+use crate::db::types::{BentoUuid, JobRequestId};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -17,11 +18,14 @@ pub enum DbError {
     #[error("SQL Pool timed out {0}")]
     SqlPoolTimedOut(sqlx::Error),
 
-    #[error("Job {0} not found")]
-    JobNotFound(String),
+    #[error("Job request {0} not found")]
+    JobRequestNotFound(JobRequestId),
+
+    #[error("Worker job {0} not found")]
+    WorkerJobNotFound(BentoUuid),
 
     #[error("Duplicate job id {0}")]
-    DuplicateJobId(String),
+    DuplicateJobRequestId(JobRequestId),
 
     #[error("Worker {0} already exists")]
     WorkerAlreadyExists(String),

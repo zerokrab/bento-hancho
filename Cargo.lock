@@ -851,6 +851,18 @@ dependencies = [
  "reqwest",
  "serde",
  "thiserror 2.0.17",
+]
+
+[[package]]
+name = "bonsai-sdk"
+version = "1.4.1"
+source = "git+https://github.com/risc0/risc0?branch=flaub%2Fshrink-bitvm2#6ed3f0321638ae7eb9c097b8aa8becba3f4b1350"
+dependencies = [
+ "duplicate",
+ "maybe-async",
+ "reqwest",
+ "serde",
+ "thiserror 2.0.17",
  "tokio",
 ]
 
@@ -1886,7 +1898,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
- "bonsai-sdk",
+ "bonsai-sdk 1.4.1 (git+https://github.com/risc0/risc0?branch=flaub%2Fshrink-bitvm2)",
  "chrono",
  "clap",
  "hex",
@@ -3541,7 +3553,7 @@ checksum = "c39d9943fe71decea1e8b6a99480cefa33799ab08b5abfccd7e2a18fb07121c1"
 dependencies = [
  "anyhow",
  "bincode",
- "bonsai-sdk",
+ "bonsai-sdk 1.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "borsh",
  "bytemuck",
  "bytes",

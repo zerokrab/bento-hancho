@@ -4,12 +4,12 @@ use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes
 
 pub async fn create_stark_job(
     api_url: &str,
-    api_key: &str,
+    user_id: &str,
     reqs: &ProofReq,
 ) -> anyhow::Result<SessionId> {
     let client = Client::from_parts(
         api_url.to_string(),
-        api_key.to_string(),
+        user_id.to_string(),
         risc0_zkvm::VERSION,
     )?;
 
@@ -28,12 +28,12 @@ pub async fn create_stark_job(
 
 pub async fn create_snark_job(
     api_url: &str,
-    api_key: &str,
+    user_id: &str,
     reqs: &SnarkReq,
 ) -> anyhow::Result<SnarkId> {
     let client = Client::from_parts(
         api_url.to_string(),
-        api_key.to_string(),
+        user_id.to_string(),
         risc0_zkvm::VERSION,
     )?;
 
@@ -47,14 +47,9 @@ pub async fn create_snark_job(
 
 pub(crate) async fn get_stark_job_status(
     api_url: &str,
-    api_key: &str,
     job_id: &str,
 ) -> anyhow::Result<SessionStatusRes> {
-    let client = Client::from_parts(
-        api_url.to_string(),
-        api_key.to_string(),
-        risc0_zkvm::VERSION,
-    )?;
+    let client = Client::from_parts(api_url.to_string(), "".to_string(), risc0_zkvm::VERSION)?;
 
     let session = SessionId::new(job_id.to_string());
 
@@ -68,14 +63,9 @@ pub(crate) async fn get_stark_job_status(
 
 pub(crate) async fn get_snark_job_status(
     api_url: &str,
-    api_key: &str,
     job_id: &str,
 ) -> anyhow::Result<SnarkStatusRes> {
-    let client = Client::from_parts(
-        api_url.to_string(),
-        api_key.to_string(),
-        risc0_zkvm::VERSION,
-    )?;
+    let client = Client::from_parts(api_url.to_string(), "".to_string(), risc0_zkvm::VERSION)?;
 
     let session = SnarkId::new(job_id.to_string());
 

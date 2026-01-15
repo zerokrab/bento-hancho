@@ -1,5 +1,5 @@
 use crate::api::admin_api::{WORKER_REGISTER_PATH, WORKER_STATUS_PATH};
-use crate::worker_manager::worker::WorkerConfig;
+use crate::worker_registry::worker::WorkerConfig;
 use anyhow::{Context, anyhow};
 use reqwest::Url;
 use serde_json::json;

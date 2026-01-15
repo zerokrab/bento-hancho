@@ -5,26 +5,28 @@ CREATE TABLE workers (
     max_mhz INTEGER NOT NULL
 );
 
-CREATE TABLE jobs (
+CREATE TABLE requests (
     id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by external users
-    worker_id TEXT NOT NULL, -- Worker assigned to initial job
     user_id TEXT NOT NULL, -- AKA api_key, it's complicated...
     job_type TEXT NOT NULL CHECK(job_type IN ('Stark', 'Snark')),
     state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
     created_at TEXT NOT NULL,
-    last_update TEXT,
+    last_updated TEXT,
     retries INTEGER NOT NULL,
     params TEXT NOT NULL, -- JSON encoded, job type specific parameters
-    FOREIGN KEY (worker_id) REFERENCES workers(id)
+    status TEXT NOT NULL
 );
 
--- Tracks job ids and state for job retries
-CREATE TABLE job_retries (
-    id TEXT NOT NULL PRIMARY KEY, -- Generated UUID
-    parent_job TEXT NOT NULL,
+CREATE TABLE worker_jobs (
+    id TEXT NOT NULL PRIMARY KEY, -- Generated UUID from bento
+    worker_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
-    last_update TEXT,
-    FOREIGN KEY (parent_job) REFERENCES jobs(id)
+    created_at TEXT NOT NULL,
+    last_updated TEXT,
+    FOREIGN KEY (request_id) REFERENCES requests(id),
+    FOREIGN KEY (worker_id) REFERENCES workers(id),
+    FOREIGN KEY (request_id) REFERENCES requests(id)
 );
 
 -- Stores cycle counts for (image, input) pairs

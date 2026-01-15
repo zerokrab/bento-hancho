@@ -1,11 +1,10 @@
-use crate::api::capture_http_request_metrics;
 use crate::api::rest_api::{AppError, AppState};
 use crate::db::HanchoSQLiteDB;
 use crate::worker_registry::worker::{Worker, WorkerConfig};
 use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::routing::{get, put};
-use axum::{Json, Router, middleware};
+use axum::{Json, Router};
 use std::sync::Arc;
 
 pub const WORKER_REGISTER_PATH: &str = "/workers/register";
@@ -36,9 +35,5 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(WORKER_REGISTER_PATH, put(register_worker))
         .route(WORKER_STATUS_PATH, get(get_worker_statuses))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            capture_http_request_metrics,
-        ))
         .with_state(state)
 }

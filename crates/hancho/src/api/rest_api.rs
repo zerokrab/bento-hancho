@@ -1,13 +1,11 @@
 pub(crate) use crate::api::AppState;
-use crate::api::capture_http_request_metrics;
-use crate::db::types::{JobStatus};
+use crate::db::types::JobStatus;
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
     body::{Body, to_bytes},
     extract::{FromRequestParts, Host, Path, State},
     http::{StatusCode, request::Parts},
-    middleware,
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -763,9 +761,5 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(GET_WORK_RECEIPT_PATH, get(get_work_receipt))
         .route(LIST_WORK_RECEIPTS_PATH, get(list_work_receipts))
         .route(GET_METRICS_PATH, get(get_metrics))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            capture_http_request_metrics,
-        ))
         .with_state(state)
 }

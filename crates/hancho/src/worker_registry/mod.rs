@@ -76,10 +76,11 @@ where
         self.db.new_worker(config).await?;
 
         tracing::debug!(
-            "Registered worker {} (api_url={}, taskdb_url={})",
+            "Registered worker {} (api_url={}, taskdb_url={}, max_mhz={})",
             config.id,
             config.api_url,
-            config.taskdb_url
+            config.taskdb_url,
+            config.max_mhz
         );
 
         self.start_worker_monitor(&config.id).await?;
@@ -90,6 +91,8 @@ where
     pub async fn start_worker_monitor(&self, worker_id: &str) -> Result<()> {
         let workers = self.workers.clone();
         let worker_id = worker_id.to_owned();
+
+        tracing::debug!("Starting worker monitor..");
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(WORKER_POLL_INTERVAL);
@@ -137,6 +140,8 @@ where
                 id.clone()
             }
         };
+
+        tracing::debug!("Selected worker {} for next job", worker_id);
 
         Ok(worker_id.clone())
     }

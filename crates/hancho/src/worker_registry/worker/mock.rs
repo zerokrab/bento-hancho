@@ -46,17 +46,6 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
         Ok(())
     }
 
-    async fn get_job_status(&self, _job_id: &JobRequestId) -> anyhow::Result<JobStatus> {
-        Ok(JobStatus::Stark(StarkStatus {
-            status: "".to_string(),
-            receipt_url: None,
-            error_msg: None,
-            state: None,
-            elapsed_time: None,
-            stats: None,
-        }))
-    }
-
     fn running_jobs(&self) -> u32 {
         self.jobs.running
     }

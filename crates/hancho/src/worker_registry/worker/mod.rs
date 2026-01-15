@@ -33,7 +33,6 @@ pub trait WorkerTrait<DB: HanchoDB> {
         Self: Sized;
     async fn refresh_job_state(&mut self) -> Result<()>;
     async fn run_job(&self, job_id: &JobRequestId) -> Result<()>;
-    async fn get_job_status(&self, job_id: &JobRequestId) -> Result<JobStatus>;
     fn running_jobs(&self) -> u32;
 }
 
@@ -178,10 +177,19 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
             );
         }
 
+        tracing::debug!(
+            "Worker {} job state refreshed (running={}, completed={}, failed={}",
+            self.cfg.id,
+            self.jobs.running,
+            self.jobs.completed,
+            self.jobs.failed
+        );
+
         Ok(())
     }
 
     async fn run_job(&self, job_id: &JobRequestId) -> Result<()> {
+        tracing::debug!("Worker {} starting job for request {}", self.cfg.id, job_id);
         let job = self.db.get_job_request(&job_id).await?;
 
         let bento_job_id = match job.params {
@@ -226,38 +234,6 @@ impl<DB: HanchoDB + Send + Sync> WorkerTrait<DB> for Worker<DB> {
             .await?;
 
         Ok(())
-    }
-    async fn get_job_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
-        let job = self.db.get_job_request(job_id).await?;
-
-        match job.params {
-            JobParams::Stark(_) => {
-                let res = bento::get_stark_job_status(&self.cfg.api_url, job_id).await?;
-                let status = StarkStatus {
-                    status: res.status,
-                    receipt_url: res.receipt_url,
-                    error_msg: res.error_msg,
-                    state: res.state,
-                    elapsed_time: res.elapsed_time,
-                    stats: res.stats.map(|s| SessionStats {
-                        segments: s.segments,
-                        total_cycles: s.total_cycles,
-                        cycles: s.cycles,
-                    }),
-                };
-
-                Ok(JobStatus::Stark(status))
-            }
-            JobParams::Snark(_) => {
-                let res = bento::get_snark_job_status(&self.cfg.api_url, job_id).await?;
-                let status = SnarkStatus {
-                    status: res.status,
-                    output: res.output,
-                    error_msg: res.error_msg,
-                };
-                Ok(JobStatus::Snark(status))
-            }
-        }
     }
 
     fn running_jobs(&self) -> u32 {

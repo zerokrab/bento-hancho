@@ -7,11 +7,13 @@ use crate::worker_registry::worker::Worker;
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
+    middleware,
     middleware::Next,
     response::Response,
 };
 use clap::Args;
 use std::sync::Arc;
+use tower_http::trace::TraceLayer;
 use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
@@ -118,9 +120,15 @@ pub async fn run(
         .context("Failed to bind a TCP listener")?;
 
     let rest_api_router = rest_api::router(app_state.clone());
-    let admin_router = admin_api::router(app_state);
+    let admin_router = admin_api::router(app_state.clone());
 
-    let router = rest_api_router.merge(admin_router);
+    let router = rest_api_router
+        .merge(admin_router)
+        .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            capture_http_request_metrics,
+        ));
 
     tracing::info!("API listening on: {}", args.bind_addr);
     axum::serve(listener, router)

@@ -32,6 +32,7 @@ sqlx = { version = "0.8.6", features = ["chrono", "sqlite"] }
 taskdb = { git = "https://github.com/boundless-xyz/boundless", tag = "v1.2.0" }
 thiserror = "1.0"
 tokio = "1.48.0"
+tower-http = { version = "0.6.8", features = ["trace"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.2.25", features = ["env-filter"] }
 uuid = { version = "1.7", features = ["v4", "serde"] }

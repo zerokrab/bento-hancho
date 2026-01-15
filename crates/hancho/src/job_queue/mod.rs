@@ -50,7 +50,7 @@ impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 's
     }
 
     pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<String> {
-        let job_id = uuid::Uuid::new_v4().to_string();
+        let job_id = Uuid::new_v4().to_string();
         let job = JobRequest {
             id: job_id.to_string(),
             user_id: api_key.to_string(),
@@ -74,6 +74,8 @@ impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 's
             .context("Failed to insert job into database")?;
 
         self.worker_registry.allocate_job(&job_id).await?;
+
+        tracing::debug!("Successfully created stark job request {}", job_id);
 
         Ok(job_id)
     }
@@ -105,6 +107,8 @@ impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 's
             .context("Failed to insert job into database")?;
 
         self.worker_registry.allocate_job(&job_id).await?;
+
+        tracing::debug!("Successfully created groth16 job request {}", job_id);
 
         Ok(job_id)
     }
@@ -155,7 +159,12 @@ impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 's
                                     let res =
                                         worker_registry.allocate_job(&update.request_id).await;
                                     match res {
-                                        Ok(_) => {}
+                                        Ok(_) => {
+                                            tracing::debug!(
+                                                "Reallocated request {} for retry",
+                                                update.request_id
+                                            );
+                                        }
                                         Err(e) => tracing::error!(
                                             "Failed to reallocate job {}: {}",
                                             update.request_id,
@@ -174,6 +183,8 @@ impl<DB: HanchoDB + Send + Sync + 'static, W: WorkerTrait<DB> + Send + Sync + 's
                 }
             }
         });
+
+        tracing::debug!("Started job queue monitor");
 
         Ok(())
     }

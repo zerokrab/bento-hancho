@@ -6,15 +6,12 @@ use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::Sender;
 
 pub(crate) mod worker;
 
-const WORKER_POLL_INTERVAL: Duration = Duration::from_secs(10);
-
-type WorkerMap<W> = Arc<RwLock<HashMap<String, W>>>;
+type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
 pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
     db: Arc<DB>,
     workers: WorkerMap<W>,
@@ -58,7 +55,7 @@ where
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
         let worker_metrics = self.metrics.clone();
-        let mut worker: W = W::new(
+        let worker: W = W::new(
             config,
             self.db.clone(),
             self.job_updates.clone(),
@@ -66,14 +63,11 @@ where
         )
         .await?;
 
-        worker
-            .refresh_job_state()
-            .await
-            .context("Failed to refresh job count during worker initialization")?;
-
-        self.workers.write().await.insert(config.id.clone(), worker);
+        worker.start_monitor().await?;
 
         self.db.new_worker(config).await?;
+
+        self.workers.write().await.insert(config.id.clone(), worker);
 
         tracing::debug!(
             "Registered worker {} (api_url={}, taskdb_url={}, max_mhz={})",
@@ -83,58 +77,36 @@ where
             config.max_mhz
         );
 
-        self.start_worker_monitor(&config.id).await?;
-
         Ok(())
     }
 
-    pub async fn start_worker_monitor(&self, worker_id: &str) -> Result<()> {
-        let workers = self.workers.clone();
-        let worker_id = worker_id.to_owned();
+    async fn get_worker_least_running_jobs(&self, exclusions: Vec<WorkerId>) -> Option<WorkerId> {
+        let map = self.workers.read().await;
 
-        tracing::debug!("Starting worker monitor..");
+        let mut candiates = vec![];
 
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(WORKER_POLL_INTERVAL);
-
-            loop {
-                interval.tick().await;
-
-                match workers
-                    .write()
-                    .await
-                    .get_mut(&worker_id)
-                    .ok_or("Worker not found")
-                    .map(async |w| w.refresh_job_state().await)
-                {
-                    Ok(_) => {
-                        tracing::debug!("Refreshed worker {worker_id} state")
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to refresh worker: {e}");
-                    }
-                }
+        for (id, worker) in map.iter() {
+            if !exclusions.contains(&id) {
+                let count = worker.running_jobs().await;
+                candiates.push((id, count));
             }
-        });
+        }
 
-        Ok(())
+        candiates
+            .iter()
+            .min_by_key(|(_, count)| count)
+            .map(|(id, _)| WorkerId::from((*id).clone()))
     }
 
     pub async fn select_available_worker(&self, exclusions: Vec<WorkerId>) -> Result<String> {
-        let map = self.workers.read().await;
-
-        let res = map
-            .iter()
-            .filter(|w| !exclusions.contains(&w.0))
-            .min_by_key(|(_, w)| w.running_jobs());
-
-        let worker_id = match res {
-            Some((id, _)) => id.clone(),
+        let worker_id = match self.get_worker_least_running_jobs(exclusions).await {
+            Some(id) => id,
             None => {
                 tracing::warn!("No new workers available for job retry");
-                let (id, _) = map
-                    .iter()
-                    .min_by_key(|(_, w)| w.running_jobs())
+
+                let id = self
+                    .get_worker_least_running_jobs(vec![])
+                    .await
                     .ok_or(anyhow!("No workers in db"))?;
 
                 id.clone()

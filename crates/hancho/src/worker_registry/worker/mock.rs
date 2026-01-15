@@ -1,8 +1,8 @@
 use crate::db::HanchoDB;
-use crate::db::types::{BentoUuid, JobRequestId, StarkStatus};
+use crate::db::types::{BentoUuid, JobRequestId};
 use crate::job_queue::JobUpdate;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::{JobStatus, WorkerConfig, WorkerJobState, WorkerTrait};
+use crate::worker_registry::worker::{WorkerConfig, WorkerJobState, WorkerTrait};
 use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
@@ -38,6 +38,10 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
         Ok(())
     }
 
+    async fn start_monitor(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     async fn run_job(&self, request_id: &JobRequestId) -> anyhow::Result<()> {
         let uuid = BentoUuid::from(Uuid::new_v4());
         self.db
@@ -46,7 +50,7 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
         Ok(())
     }
 
-    fn running_jobs(&self) -> u32 {
+    async fn running_jobs(&self) -> u32 {
         self.jobs.running
     }
 }

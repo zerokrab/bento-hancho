@@ -2,7 +2,7 @@ CREATE TABLE workers (
     id TEXT NOT NULL PRIMARY KEY,
     api_url TEXT NOT NULL,
     taskdb_url TEXT NOT NULL,
-    max_mhz INTEGER NOT NULL
+    max_cycles INTEGER NOT NULL
 );
 
 CREATE TABLE requests (
@@ -23,6 +23,7 @@ CREATE TABLE worker_jobs (
     request_id TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
     created_at TEXT NOT NULL,
+    expected_by TEXT,
     last_updated TEXT,
     FOREIGN KEY (request_id) REFERENCES requests(id),
     FOREIGN KEY (worker_id) REFERENCES workers(id),

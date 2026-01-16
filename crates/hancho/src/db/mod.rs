@@ -3,7 +3,7 @@ use crate::db::types::{
 };
 use crate::worker_registry::worker::WorkerConfig;
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use errors::DbError;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::str::FromStr;
@@ -39,6 +39,7 @@ pub trait HanchoDB {
         worker_id: &WorkerId,
         job_id: &BentoUuid,
         request_id: &JobRequestId,
+        expected_by: Option<DateTime<Utc>>,
     ) -> Result<(), DbError>;
 
     async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, DbError>;
@@ -112,12 +113,12 @@ impl HanchoDB for HanchoSQLiteDB {
         }
 
         sqlx::query(
-            "INSERT INTO workers (id, api_url, taskdb_url, max_mhz) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO workers (id, api_url, taskdb_url, max_cycles) VALUES ($1, $2, $3, $4)",
         )
         .bind(&config.id)
         .bind(&config.api_url)
         .bind(&config.taskdb_url)
-        .bind(&config.max_mhz)
+        .bind(&config.max_cycles)
         .execute(&self.pool)
         .await?;
 
@@ -231,6 +232,7 @@ impl HanchoDB for HanchoSQLiteDB {
         worker_id: &WorkerId,
         job_id: &BentoUuid,
         request_id: &JobRequestId,
+        expected_by: Option<DateTime<Utc>>,
     ) -> Result<(), DbError> {
         let job = WorkerJobEntry {
             id: job_id.clone(),
@@ -238,15 +240,17 @@ impl HanchoDB for HanchoSQLiteDB {
             request_id: request_id.clone(),
             state: JobState::Running,
             created_at: Utc::now(),
+            expected_by,
             last_updated: None,
         };
 
-        sqlx::query("INSERT INTO worker_jobs (id, worker_id, request_id, state, created_at, last_updated) VALUES ($1, $2, $3, $4, $5, $6)")
+        sqlx::query("INSERT INTO worker_jobs (id, worker_id, request_id, state, created_at, expected_by, last_updated) VALUES ($1, $2, $3, $4, $5, $6, $7)")
             .bind(&job.id)
             .bind(&job.worker_id)
             .bind(&job.request_id)
             .bind(&job.state)
             .bind(&job.created_at)
+            .bind(&job.expected_by)
             .bind(&job.last_updated)
             .execute(&self.pool)
             .await?;
@@ -357,7 +361,7 @@ mod tests {
             id: format!("worker{id}"),
             api_url: format!("http://worker{id}"),
             taskdb_url: format!("postgresql://worker{id}"),
-            max_mhz: 1000,
+            max_cycles: 1000,
         }
     }
 
@@ -451,7 +455,7 @@ mod tests {
 
         let worker_job_id = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
 
-        db.new_worker_job(&worker1.id, &worker_job_id, &job1.id)
+        db.new_worker_job(&worker1.id, &worker_job_id, &job1.id, None)
             .await?;
 
         let worker_job = db.get_worker_job(&worker_job_id).await?;
@@ -476,11 +480,11 @@ mod tests {
         let worker_job_id2 = BentoUuid::from_str("00000000-0000-0000-0000-000000000002")?;
         let worker_job_id3 = BentoUuid::from_str("00000000-0000-0000-0000-000000000003")?;
 
-        db.new_worker_job(&worker1.id, &worker_job_id1, &job1.id)
+        db.new_worker_job(&worker1.id, &worker_job_id1, &job1.id, None)
             .await?;
-        db.new_worker_job(&worker1.id, &worker_job_id2, &job1.id)
+        db.new_worker_job(&worker1.id, &worker_job_id2, &job1.id, None)
             .await?;
-        db.new_worker_job(&worker1.id, &worker_job_id3, &job1.id)
+        db.new_worker_job(&worker1.id, &worker_job_id3, &job1.id, None)
             .await?;
 
         let res = db.get_running_worker_jobs(&worker1.id).await?;

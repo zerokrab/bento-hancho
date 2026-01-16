@@ -18,7 +18,7 @@ use workflow_common::CompressType;
 
 const MAX_RETRIES: usize = 3;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JobUpdateState {
     Done,
     Failed,
@@ -52,10 +52,10 @@ where
         }
     }
 
-    pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<String> {
-        let job_id = Uuid::new_v4().to_string();
-        let job = JobRequest {
-            id: job_id.to_string(),
+    pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
+        let request_id = Uuid::new_v4().to_string();
+        let request = JobRequest {
+            id: request_id.to_string(),
             user_id: api_key.to_string(),
             state: JobState::Running,
             created_at: Utc::now(),
@@ -72,15 +72,15 @@ where
         };
 
         self.db
-            .new_job_request(&job)
+            .new_job_request(&request)
             .await
             .context("Failed to insert job into database")?;
 
-        self.worker_registry.allocate_job(&job_id).await?;
+        self.worker_registry.allocate_job(&request_id).await?;
 
-        tracing::debug!("Successfully created stark job request {}", job_id);
+        tracing::debug!("Successfully created stark job request {}", request_id);
 
-        Ok(job_id)
+        Ok(request_id)
     }
 
     pub async fn create_groth16_job(
@@ -88,10 +88,10 @@ where
         reqs: &SnarkReq,
         compression: CompressType,
         api_key: &str,
-    ) -> Result<String> {
-        let job_id = Uuid::new_v4().to_string();
-        let job = JobRequest {
-            id: job_id.clone(),
+    ) -> Result<JobRequestId> {
+        let request_id = Uuid::new_v4().to_string();
+        let request = JobRequest {
+            id: request_id.clone(),
             user_id: api_key.to_string(),
             state: JobState::Running,
             created_at: Utc::now(),
@@ -105,18 +105,18 @@ where
         };
 
         self.db
-            .new_job_request(&job)
+            .new_job_request(&request)
             .await
             .context("Failed to insert job into database")?;
 
-        self.worker_registry.allocate_job(&job_id).await?;
+        self.worker_registry.allocate_job(&request_id).await?;
 
-        tracing::debug!("Successfully created groth16 job request {}", job_id);
+        tracing::debug!("Successfully created groth16 job request {}", request_id);
 
-        Ok(job_id)
+        Ok(request_id)
     }
 
-    pub async fn get_job_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
+    pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
         let job = self.db.get_job_request(job_id).await?;
 
         Ok(job.status)
@@ -129,6 +129,7 @@ where
             .expect("Job updates receiver already taken");
         let db = self.db.clone();
         let worker_registry = self.worker_registry.clone();
+
         spawn(async move {
             while let Some(update) = updates.recv().await {
                 tracing::debug!(
@@ -223,6 +224,52 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn create_stark_job(pool: SqlitePool) -> Result<()> {
+        let (db, registry, queue, _) = setup_test(pool).await?;
+
+        init_worker("worker1", &registry).await?;
+
+        let reqs = ProofReq {
+            img: "".to_string(),
+            input: "".to_string(),
+            assumptions: vec![],
+            execute_only: false,
+            exec_cycle_limit: None,
+        };
+
+        let request_id = queue.create_stark_job(&reqs, "").await?;
+
+        let _ = db.get_job_request(&request_id).await?;
+
+        let jobs = db.get_worker_jobs_by_request_id(&request_id).await?;
+        assert_eq!(jobs.len(), 1);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn create_snark_job(pool: SqlitePool) -> Result<()> {
+        let (db, registry, queue, _) = setup_test(pool).await?;
+
+        init_worker("worker1", &registry).await?;
+
+        let reqs = SnarkReq {
+            session_id: "".to_string(),
+        };
+
+        let request_id = queue
+            .create_groth16_job(&reqs, CompressType::Groth16, "")
+            .await?;
+
+        let _ = db.get_job_request(&request_id).await?;
+
+        let jobs = db.get_worker_jobs_by_request_id(&request_id).await?;
+        assert_eq!(jobs.len(), 1);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
     async fn monitor_handle_done(pool: SqlitePool) -> Result<()> {
         let (db, _, mut queue, sender) = setup_test(pool).await?;
 
@@ -285,7 +332,7 @@ mod tests {
         queue.start_monitor().await?;
 
         for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, &*db).await?;
+            init_worker_job(&worker.id, &request.id, &*db, None).await?;
         }
 
         sender

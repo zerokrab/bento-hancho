@@ -358,7 +358,7 @@ async fn stark_status(
 ) -> Result<Json<SessionStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
-    let status = state.job_queue.get_job_status(&job_id).await?;
+    let status = state.job_queue.get_request_status(&job_id).await?;
 
     match status {
         JobStatus::Stark(status) => Ok(Json(SessionStatusRes {
@@ -494,7 +494,7 @@ async fn blake3_groth16_status(
 
     let status = state
         .job_queue
-        .get_job_status(&job_id)
+        .get_request_status(&job_id)
         .await
         .context("Failed to get job status")?;
 
@@ -519,7 +519,7 @@ async fn groth16_status(
 
     let status = state
         .job_queue
-        .get_job_status(&job_id)
+        .get_request_status(&job_id)
         .await
         .context("Failed to get job status")?;
 

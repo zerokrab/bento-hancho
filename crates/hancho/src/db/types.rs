@@ -90,6 +90,7 @@ pub struct WorkerJobEntry {
     pub request_id: JobRequestId,
     pub state: JobState,
     pub created_at: DateTime<Utc>,
+    pub expected_by: Option<DateTime<Utc>>,
     pub last_updated: Option<String>,
 }
 

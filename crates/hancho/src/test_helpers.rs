@@ -5,6 +5,7 @@ use crate::db::types::{
 use crate::worker_registry::WorkerRegistry;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::sync::Once;
 use taskdb::JobState;
@@ -30,7 +31,7 @@ where
         id: format!("worker{id}"),
         api_url: format!("http://worker{id}"),
         taskdb_url: format!("postgresql://worker{id}"),
-        max_mhz: 1000,
+        max_cycles: 1000,
     };
 
     register.register_worker(&config).await?;
@@ -75,12 +76,14 @@ pub async fn init_worker_job<DB>(
     worker_id: &WorkerId,
     request_id: &JobRequestId,
     db: &DB,
+    expected_by: Option<DateTime<Utc>>,
 ) -> Result<BentoUuid>
 where
     DB: HanchoDB + Send + Sync + 'static,
 {
     let job_id = Uuid::new_v4().to_string();
-    db.new_worker_job(worker_id, &job_id, request_id).await?;
+    db.new_worker_job(worker_id, &job_id, request_id, expected_by)
+        .await?;
 
     Ok(job_id)
 }

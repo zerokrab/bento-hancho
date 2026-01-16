@@ -71,11 +71,11 @@ where
         self.workers.write().await.insert(config.id.clone(), worker);
 
         tracing::debug!(
-            "Registered worker {} (api_url={}, taskdb_url={}, max_mhz={})",
+            "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
             config.id,
             config.api_url,
             config.taskdb_url,
-            config.max_mhz
+            config.max_cycles
         );
 
         Ok(())
@@ -223,8 +223,8 @@ mod tests {
         assert_eq!(res, worker1.id);
 
         init_job_request("request1", &db).await?;
-        init_worker_job(&worker1.id, &JobRequestId::from("request1"), &db).await?;
-        init_worker_job(&worker2.id, &JobRequestId::from("request1"), &db).await?;
+        init_worker_job(&worker1.id, &JobRequestId::from("request1"), &db, None).await?;
+        init_worker_job(&worker2.id, &JobRequestId::from("request1"), &db, None).await?;
 
         let res = registry
             .select_available_worker(vec![worker1.id.clone(), worker2.id.clone()])

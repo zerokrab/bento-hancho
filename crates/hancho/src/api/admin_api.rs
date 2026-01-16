@@ -1,6 +1,5 @@
 use crate::api::rest_api::{AppError, AppState};
-use crate::db::HanchoSQLiteDB;
-use crate::worker_registry::worker::{Worker, WorkerConfig};
+use crate::worker_registry::worker::WorkerConfig;
 use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::routing::{get, put};

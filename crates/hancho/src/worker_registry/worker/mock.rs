@@ -1,8 +1,8 @@
 use crate::db::types::{BentoUuid, JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-use crate::job_queue::JobUpdate;
+use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::taskdb::BentoTaskDB;
+use crate::worker_registry::worker::taskdb::{BentoTaskDB, BentoTaskDbErr};
 use crate::worker_registry::worker::{WorkerConfig, WorkerJobState, WorkerTrait};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
@@ -37,7 +37,7 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
     async fn new(
         cfg: &WorkerConfig,
         db: Arc<DB>,
-        _job_updates: Sender<JobUpdate>,
+        _job_updates: Sender<WorkerUpdate>,
         _metrics: Option<Arc<WorkerMetrics>>,
     ) -> anyhow::Result<Self>
     where
@@ -66,7 +66,7 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
     async fn run_job(&self, request_id: &JobRequestId) -> Result<()> {
         let uuid = BentoUuid::from(Uuid::new_v4());
         self.db
-            .new_worker_job(&self.cfg.id, &uuid, request_id, None)
+            .insert_worker_job(&self.cfg.id, &uuid, request_id, None)
             .await?;
         Ok(())
     }
@@ -112,24 +112,26 @@ impl MockTaskDbPool {
 }
 
 impl BentoTaskDB for MockTaskDbPool {
-    async fn get_job_state(&self, _job_id: &BentoUuid) -> Result<taskdb::JobState> {
+    async fn get_job_state(&self, _job_id: &BentoUuid) -> Result<taskdb::JobState, BentoTaskDbErr> {
         match &self.next_job_state {
             Some(state) => match state {
                 taskdb::JobState::Running => Ok(taskdb::JobState::Running),
                 taskdb::JobState::Done => Ok(taskdb::JobState::Done),
                 taskdb::JobState::Failed => Ok(taskdb::JobState::Failed),
             },
-            None => Err(anyhow::anyhow!("No next job state set")),
+            None => Err(BentoTaskDbErr::InternalErr(anyhow!(
+                "No next job state set"
+            ))),
         }
     }
 
-    async fn get_job_counts(&self) -> Result<WorkerJobState> {
+    async fn get_job_counts(&self) -> Result<WorkerJobState, BentoTaskDbErr> {
         Ok(WorkerJobState::default())
     }
 
-    async fn get_exec_stats(&self, _job_id: &BentoUuid) -> Result<ExecutorResp> {
-        self.next_exec_stats
-            .clone()
-            .ok_or_else(|| anyhow!("No next exec stats set for mock worker"))
+    async fn get_exec_stats(&self, _job_id: &BentoUuid) -> Result<ExecutorResp, BentoTaskDbErr> {
+        self.next_exec_stats.clone().ok_or_else(|| {
+            BentoTaskDbErr::InternalErr(anyhow!("No next exec stats set for mock worker"))
+        })
     }
 }

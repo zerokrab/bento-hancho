@@ -5,11 +5,11 @@ mod taskdb;
 
 use crate::db::HanchoDB;
 use crate::db::types::{ExecStats, JobParams, JobRequestId, WorkerId};
-use crate::job_queue::{JobUpdate, JobUpdateState};
+use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::taskdb::{BentoTaskDB, TaskDbPool};
+use crate::worker_registry::worker::taskdb::{BentoTaskDB, BentoTaskDbErr, TaskDbPool};
 use ::taskdb::JobState;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};
@@ -28,7 +28,7 @@ pub trait WorkerTrait<DB: HanchoDB> {
     async fn new(
         cfg: &WorkerConfig,
         db: Arc<DB>,
-        job_updates: Sender<JobUpdate>,
+        job_updates: Sender<WorkerUpdate>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self>
     where
@@ -51,7 +51,7 @@ pub struct WorkerConfig {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct WorkerJobState {
     pub running: u32,
-    pub completed: u32,
+    pub done: u32,
     pub failed: u32,
 }
 
@@ -60,7 +60,7 @@ pub struct Worker<DB> {
     pub job_state: Arc<RwLock<WorkerJobState>>,
     db: Arc<DB>,
     taskdb_pool: Arc<TaskDbPool>,
-    job_updates: Sender<JobUpdate>,
+    job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
@@ -76,7 +76,7 @@ impl<DB> Serialize for Worker<DB> {
         state.serialize_field("taskdb_url", &self.cfg.taskdb_url)?;
         state.serialize_field("max_cycles", &self.cfg.max_cycles)?;
         state.serialize_field("running_jobs", &job_state.running)?;
-        state.serialize_field("completed_jobs", &job_state.completed)?;
+        state.serialize_field("completed_jobs", &job_state.done)?;
         state.serialize_field("failed_jobs", &job_state.failed)?;
         state.end()
     }
@@ -87,7 +87,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
     async fn new(
         cfg: &WorkerConfig,
         db: Arc<DB>,
-        job_updates: Sender<JobUpdate>,
+        job_updates: Sender<WorkerUpdate>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self> {
         let pg_pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
@@ -108,7 +108,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
             taskdb_pool: Arc::new(taskdb_pool),
             job_state: Arc::new(RwLock::new(WorkerJobState {
                 running: 0,
-                completed: 0,
+                done: 0,
                 failed: 0,
             })),
             job_updates,
@@ -222,7 +222,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         };
 
         self.db
-            .new_worker_job(&self.cfg.id, &bento_job_id, &request.id, expected_by)
+            .insert_worker_job(&self.cfg.id, &bento_job_id, &request.id, expected_by)
             .await?;
 
         Ok(())
@@ -238,7 +238,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
     worker_id: &WorkerId,
     db: Arc<DB>,
     taskdb_pool: Arc<T>,
-    job_updates: Sender<JobUpdate>,
+    job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 ) -> Result<()> {
     let running_jobs = db
@@ -247,10 +247,10 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
         .context("Querying worker running jobs failed")?;
 
     for job in running_jobs {
-        let state = taskdb_pool.get_job_state(&job.id).await?;
+        let state = taskdb_pool.get_job_state(&job.id).await;
 
         match state {
-            JobState::Running => {
+            Ok(JobState::Running) => {
                 if let Some(expected_by) = job.expected_by {
                     if expected_by <= Utc::now() {
                         tracing::debug!(
@@ -262,10 +262,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
                         db.update_worker_job_state(&job.id, JobState::Failed)
                             .await?;
                         job_updates
-                            .send(JobUpdate {
-                                request_id: job.request_id,
-                                state: JobUpdateState::Failed,
-                            })
+                            .send(WorkerUpdate::JobFailed(job.request_id.clone()))
                             .await?;
                     } else {
                         tracing::debug!(
@@ -283,7 +280,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
                     );
                 }
             }
-            JobState::Done => {
+            Ok(JobState::Done) => {
                 if job.state == JobState::Running {
                     tracing::debug!(
                         "Job {} on worker {} completed, marking done",
@@ -295,7 +292,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
 
                     match request.params {
                         JobParams::Stark(params) => {
-                            db.new_exec_stats(&ExecStats {
+                            db.insert_exec_stats(&ExecStats {
                                 image_id: params.image_id,
                                 input_id: params.input_id,
                                 cycle_count: exec_stats.user_cycles as i32,
@@ -307,12 +304,9 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
                         JobParams::Snark(_) => { /* Do nothing */ }
                     }
 
-                    db.update_worker_job_state(&job.id, state).await?;
+                    db.update_worker_job_state(&job.id, JobState::Done).await?;
                     job_updates
-                        .send(JobUpdate {
-                            request_id: job.request_id,
-                            state: JobUpdateState::Done,
-                        })
+                        .send(WorkerUpdate::JobDone(job.request_id.clone()))
                         .await?;
 
                     let duration = Utc::now() - job.created_at;
@@ -328,19 +322,28 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
                         .map(|m| m.set_actual_cycles(&worker_id, actual_cycles as u32));
                 }
             }
-            JobState::Failed => {
+            Ok(JobState::Failed) => {
                 tracing::debug!(
                     "Job {} on worker {} failed, marking failed",
                     job.id,
                     job.worker_id
                 );
-                db.update_worker_job_state(&job.id, state).await?;
-                job_updates
-                    .send(JobUpdate {
-                        request_id: job.request_id,
-                        state: JobUpdateState::Failed,
-                    })
+                db.update_worker_job_state(&job.id, JobState::Failed)
                     .await?;
+                job_updates
+                    .send(WorkerUpdate::JobFailed(job.request_id.clone()))
+                    .await?;
+            }
+            Err(BentoTaskDbErr::ConnectionFailed) => {
+                tracing::error!("Worker {} taskdb connection failed", worker_id);
+                job_updates
+                    .send(WorkerUpdate::WorkerOffline(worker_id.clone()))
+                    .await?;
+
+                return Err(anyhow!("Worker {} taskdb connection failed", worker_id));
+            }
+            Err(e) => {
+                tracing::error!("Failed to query job state. worker={} err={}", worker_id, e);
             }
         }
     }
@@ -348,18 +351,18 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
     let res = taskdb_pool.get_job_counts().await?;
     let mut job_state = job_state.write().await;
     job_state.running = res.running;
-    job_state.completed = res.completed;
-    job_state.failed = res.completed;
+    job_state.done = res.done;
+    job_state.failed = res.done;
 
     if let Some(metrics) = &metrics {
-        metrics.set_jobs_counts(worker_id.clone(), res.running, res.completed, res.failed);
+        metrics.set_jobs_counts(worker_id.clone(), res.running, res.done, res.failed);
     }
 
     tracing::debug!(
         "Worker {} job state refreshed (running={}, completed={}, failed={})",
         worker_id,
         res.running,
-        res.completed,
+        res.done,
         res.failed
     );
 
@@ -385,7 +388,7 @@ mod tests {
 
     async fn init_worker_db<DB: HanchoDB + Send + Sync>(
         db: Arc<DB>,
-        tx: Sender<JobUpdate>,
+        tx: Sender<WorkerUpdate>,
     ) -> Result<MockWorker<DB>> {
         let worker_config = WorkerConfig {
             id: "worker1".to_string(),
@@ -394,7 +397,7 @@ mod tests {
             max_cycles: 1000,
         };
         let worker = MockWorker::new(&worker_config, db.clone(), tx.clone(), None).await?;
-        db.new_worker(&worker_config).await?;
+        db.insert_worker(&worker_config).await?;
 
         Ok(worker)
     }
@@ -473,8 +476,7 @@ mod tests {
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update.request_id, request.id);
-        assert_eq!(update.state, JobUpdateState::Done);
+        assert_eq!(update, WorkerUpdate::JobDone(request.id.clone()));
 
         Ok(())
     }
@@ -507,8 +509,7 @@ mod tests {
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update.request_id, request.id);
-        assert_eq!(update.state, JobUpdateState::Failed);
+        assert_eq!(update, WorkerUpdate::JobFailed(request.id.clone()));
 
         Ok(())
     }
@@ -548,8 +549,7 @@ mod tests {
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update.request_id, request.id);
-        assert_eq!(update.state, JobUpdateState::Failed);
+        assert_eq!(update, WorkerUpdate::JobDone(request.id.clone()));
 
         Ok(())
     }

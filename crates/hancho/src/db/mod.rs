@@ -19,12 +19,14 @@ pub struct HanchoSQLiteDB {
 
 #[async_trait]
 pub trait HanchoDB {
-    async fn new_worker(&self, config: &WorkerConfig) -> Result<(), DbError>;
+    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), DbError>;
+
+    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), DbError>;
 
     async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, DbError>;
 
     async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, DbError>;
-    async fn new_job_request(&self, job: &JobRequest) -> Result<(), DbError>;
+    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), DbError>;
 
     async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, DbError>;
 
@@ -34,7 +36,7 @@ pub trait HanchoDB {
         state: JobState,
     ) -> Result<(), DbError>;
 
-    async fn new_worker_job(
+    async fn insert_worker_job(
         &self,
         worker_id: &WorkerId,
         job_id: &BentoUuid,
@@ -60,7 +62,7 @@ pub trait HanchoDB {
         state: JobState,
     ) -> Result<(), DbError>;
 
-    async fn new_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError>;
+    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError>;
 
     async fn get_exec_stats(
         &self,
@@ -102,7 +104,7 @@ impl HanchoSQLiteDB {
 
 #[async_trait]
 impl HanchoDB for HanchoSQLiteDB {
-    async fn new_worker(&self, config: &WorkerConfig) -> Result<(), DbError> {
+    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), DbError> {
         let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
             .bind(&config.id)
             .fetch_optional(&self.pool)
@@ -123,6 +125,18 @@ impl HanchoDB for HanchoSQLiteDB {
         .await?;
 
         Ok(())
+    }
+
+    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), DbError> {
+        let res = sqlx::query("DELETE FROM workers WHERE id = $1")
+            .bind(&worker_id)
+            .execute(&self.pool)
+            .await;
+
+        match res {
+            Ok(_) => Ok(()),
+            Err(e) => Err(DbError::SqlErr(e)),
+        }
     }
 
     async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, DbError> {
@@ -146,7 +160,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(res)
     }
 
-    async fn new_job_request(&self, job: &JobRequest) -> Result<(), DbError> {
+    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), DbError> {
         let (job_type, job_params, job_status) = match &job.params {
             JobParams::Stark(params) => (
                 "Stark",
@@ -227,7 +241,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn new_worker_job(
+    async fn insert_worker_job(
         &self,
         worker_id: &WorkerId,
         job_id: &BentoUuid,
@@ -315,7 +329,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn new_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError> {
+    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError> {
         sqlx::query("INSERT INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
             .bind(&stats.image_id)
             .bind(&stats.input_id)
@@ -391,8 +405,8 @@ mod tests {
         let worker1 = create_worker_config(1);
         let worker2 = create_worker_config(2);
 
-        db.new_worker(&worker1).await?;
-        db.new_worker(&worker2).await?;
+        db.insert_worker(&worker1).await?;
+        db.insert_worker(&worker2).await?;
 
         let res = db.get_worker_config(&worker1.id).await?;
         assert_eq!(res, worker1);
@@ -409,11 +423,11 @@ mod tests {
 
         let worker1 = create_worker_config(1);
         let worker2 = create_worker_config(2);
-        db.new_worker(&worker1).await?;
-        db.new_worker(&worker2).await?;
+        db.insert_worker(&worker1).await?;
+        db.insert_worker(&worker2).await?;
 
         let job1 = create_job_request("job1");
-        db.new_job_request(&job1).await?;
+        db.insert_job_request(&job1).await?;
 
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
@@ -426,10 +440,10 @@ mod tests {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
-        db.new_worker(&worker1).await?;
+        db.insert_worker(&worker1).await?;
 
         let job1 = create_job_request("job1");
-        db.new_job_request(&job1).await?;
+        db.insert_job_request(&job1).await?;
 
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(job1.state, res.state);
@@ -448,14 +462,14 @@ mod tests {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
-        db.new_worker(&worker1).await?;
+        db.insert_worker(&worker1).await?;
 
         let job1 = create_job_request("job1");
-        db.new_job_request(&job1).await?;
+        db.insert_job_request(&job1).await?;
 
         let worker_job_id = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
 
-        db.new_worker_job(&worker1.id, &worker_job_id, &job1.id, None)
+        db.insert_worker_job(&worker1.id, &worker_job_id, &job1.id, None)
             .await?;
 
         let worker_job = db.get_worker_job(&worker_job_id).await?;
@@ -471,20 +485,20 @@ mod tests {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
-        db.new_worker(&worker1).await?;
+        db.insert_worker(&worker1).await?;
 
         let job1 = create_job_request("job1");
-        db.new_job_request(&job1).await?;
+        db.insert_job_request(&job1).await?;
 
         let worker_job_id1 = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
         let worker_job_id2 = BentoUuid::from_str("00000000-0000-0000-0000-000000000002")?;
         let worker_job_id3 = BentoUuid::from_str("00000000-0000-0000-0000-000000000003")?;
 
-        db.new_worker_job(&worker1.id, &worker_job_id1, &job1.id, None)
+        db.insert_worker_job(&worker1.id, &worker_job_id1, &job1.id, None)
             .await?;
-        db.new_worker_job(&worker1.id, &worker_job_id2, &job1.id, None)
+        db.insert_worker_job(&worker1.id, &worker_job_id2, &job1.id, None)
             .await?;
-        db.new_worker_job(&worker1.id, &worker_job_id3, &job1.id, None)
+        db.insert_worker_job(&worker1.id, &worker_job_id3, &job1.id, None)
             .await?;
 
         let res = db.get_running_worker_jobs(&worker1.id).await?;
@@ -514,7 +528,7 @@ mod tests {
             total_cycles: 1100,
         };
 
-        db.new_exec_stats(&stats).await?;
+        db.insert_exec_stats(&stats).await?;
 
         let res = db.get_exec_stats(image_id, input_id).await?;
 

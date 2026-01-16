@@ -1,8 +1,12 @@
+mod worker_updates;
+
 use crate::db::HanchoDB;
 use crate::db::types::{
     JobParams, JobRequest, JobRequestId, JobStatus, SnarkParams, SnarkStatus, StarkParams,
     StarkStatus,
 };
+pub(crate) use crate::job_queue::worker_updates::WorkerUpdate;
+use crate::job_queue::worker_updates::handle_worker_update;
 use crate::worker_registry::WorkerRegistry;
 use crate::worker_registry::worker::WorkerTrait;
 use anyhow::{Context, Result};
@@ -18,21 +22,10 @@ use workflow_common::CompressType;
 
 const MAX_RETRIES: usize = 3;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum JobUpdateState {
-    Done,
-    Failed,
-}
-#[derive(Clone, Debug)]
-pub struct JobUpdate {
-    pub request_id: JobRequestId,
-    pub state: JobUpdateState,
-}
-
 pub struct JobQueue<DB: HanchoDB, W: WorkerTrait<DB>> {
     db: Arc<DB>,
     worker_registry: Arc<WorkerRegistry<W, DB>>,
-    job_updates: Option<Receiver<JobUpdate>>,
+    job_updates: Option<Receiver<WorkerUpdate>>,
 }
 
 impl<DB, W> JobQueue<DB, W>
@@ -43,7 +36,7 @@ where
     pub fn new(
         db: Arc<DB>,
         worker_registry: Arc<WorkerRegistry<W, DB>>,
-        job_updates: Receiver<JobUpdate>,
+        job_updates: Receiver<WorkerUpdate>,
     ) -> Self {
         Self {
             db,
@@ -72,7 +65,7 @@ where
         };
 
         self.db
-            .new_job_request(&request)
+            .insert_job_request(&request)
             .await
             .context("Failed to insert job into database")?;
 
@@ -105,7 +98,7 @@ where
         };
 
         self.db
-            .new_job_request(&request)
+            .insert_job_request(&request)
             .await
             .context("Failed to insert job into database")?;
 
@@ -132,59 +125,7 @@ where
 
         spawn(async move {
             while let Some(update) = updates.recv().await {
-                tracing::debug!(
-                    "Handling job update. State={:?} RequestId={}",
-                    update.state,
-                    update.request_id
-                );
-                match update.state {
-                    JobUpdateState::Done => {
-                        db.update_job_request_state(&update.request_id, JobState::Done)
-                            .await
-                            .expect("Failed to update job state");
-                    }
-                    JobUpdateState::Failed => {
-                        let jobs = db.get_worker_jobs_by_request_id(&update.request_id).await;
-                        match jobs {
-                            Ok(jobs) => {
-                                if jobs.len() >= MAX_RETRIES {
-                                    tracing::error!(
-                                        "Max retries reached for job {}",
-                                        update.request_id
-                                    );
-
-                                    db.update_job_request_state(
-                                        &update.request_id,
-                                        JobState::Failed,
-                                    )
-                                    .await
-                                    .expect("Failed to update job state");
-                                } else {
-                                    let res =
-                                        worker_registry.allocate_job(&update.request_id).await;
-                                    match res {
-                                        Ok(_) => {
-                                            tracing::debug!(
-                                                "Reallocated request {} for retry",
-                                                update.request_id
-                                            );
-                                        }
-                                        Err(e) => tracing::error!(
-                                            "Failed to reallocate job {}: {}",
-                                            update.request_id,
-                                            e
-                                        ),
-                                    }
-                                }
-                            }
-                            Err(e) => tracing::error!(
-                                "Failed to get worker jobs from db for request {}: {}",
-                                update.request_id,
-                                e
-                            ),
-                        }
-                    }
-                }
+                handle_worker_update(&update, db.as_ref(), worker_registry.as_ref()).await;
             }
         });
 
@@ -198,19 +139,19 @@ where
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
-    use crate::test_helpers::{init_job_request, init_logger, init_worker, init_worker_job};
+    use crate::test_helpers::{init_logger, init_worker};
     use crate::worker_registry::worker::mock::MockWorker;
     use anyhow::Result;
     use sqlx::SqlitePool;
     use tokio::sync::mpsc::Sender;
 
-    async fn setup_test(
+    pub async fn setup_test(
         pool: SqlitePool,
-    ) -> Result<(
+    ) -> anyhow::Result<(
         Arc<HanchoSQLiteDB>,
         Arc<WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
         JobQueue<HanchoSQLiteDB, MockWorker<HanchoSQLiteDB>>,
-        Sender<JobUpdate>,
+        Sender<WorkerUpdate>,
     )> {
         init_logger();
 
@@ -265,90 +206,6 @@ mod tests {
 
         let jobs = db.get_worker_jobs_by_request_id(&request_id).await?;
         assert_eq!(jobs.len(), 1);
-
-        Ok(())
-    }
-
-    #[sqlx::test]
-    async fn monitor_handle_done(pool: SqlitePool) -> Result<()> {
-        let (db, _, mut queue, sender) = setup_test(pool).await?;
-
-        let request = init_job_request("request1", db.as_ref()).await?;
-
-        queue.start_monitor().await?;
-
-        sender
-            .send(JobUpdate {
-                request_id: request.id.clone(),
-                state: JobUpdateState::Done,
-            })
-            .await?;
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        let res = db.get_job_request(&request.id).await?;
-        assert_eq!(res.state, JobState::Done);
-
-        Ok(())
-    }
-
-    #[sqlx::test]
-    async fn monitor_handle_failed_with_retries(pool: SqlitePool) -> Result<()> {
-        let (db, registry, mut queue, sender) = setup_test(pool).await?;
-
-        init_worker("worker1", &registry).await?;
-
-        let request = init_job_request("request1", db.as_ref()).await?;
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 0);
-
-        queue.start_monitor().await?;
-        sender
-            .send(JobUpdate {
-                request_id: request.id.clone(),
-                state: JobUpdateState::Failed,
-            })
-            .await?;
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
-        let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, JobState::Running);
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 1);
-
-        Ok(())
-    }
-
-    #[sqlx::test]
-    async fn monitor_handle_failed_no_retries(pool: SqlitePool) -> Result<()> {
-        let (db, registry, mut queue, sender) = setup_test(pool).await?;
-
-        let worker = init_worker("worker1", &registry).await?;
-        let request = init_job_request("request1", db.as_ref()).await?;
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 0);
-
-        queue.start_monitor().await?;
-
-        for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, &*db, None).await?;
-        }
-
-        sender
-            .send(JobUpdate {
-                request_id: request.id.clone(),
-                state: JobUpdateState::Failed,
-            })
-            .await?;
-
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
-        let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, JobState::Failed);
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 3);
 
         Ok(())
     }

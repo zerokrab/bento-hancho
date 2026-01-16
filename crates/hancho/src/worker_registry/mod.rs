@@ -1,6 +1,6 @@
 use crate::db::HanchoDB;
 use crate::db::types::{JobRequestId, WorkerId};
-use crate::job_queue::JobUpdate;
+use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
@@ -16,7 +16,7 @@ type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
 pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
     db: Arc<DB>,
     workers: WorkerMap<W>,
-    job_updates: Sender<JobUpdate>,
+    job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
@@ -27,7 +27,7 @@ where
 {
     pub async fn new(
         db: Arc<DB>,
-        job_updates: Sender<JobUpdate>,
+        job_updates: Sender<WorkerUpdate>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
@@ -66,7 +66,7 @@ where
 
         worker.start_monitor().await?;
 
-        self.db.new_worker(config).await?;
+        self.db.insert_worker(config).await?;
 
         self.workers.write().await.insert(config.id.clone(), worker);
 
@@ -78,6 +78,13 @@ where
             config.max_cycles
         );
 
+        Ok(())
+    }
+
+    pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
+        self.workers.write().await.remove(worker_id);
+        self.db.remove_worker(worker_id).await?;
+        tracing::debug!("Deregistered worker {}", worker_id);
         Ok(())
     }
 
@@ -188,13 +195,13 @@ mod tests {
 
         let worker1_state = WorkerJobState {
             running: 1,
-            completed: 0,
+            done: 0,
             failed: 0,
         };
 
         let worker2_state = WorkerJobState {
             running: 0,
-            completed: 0,
+            done: 0,
             failed: 0,
         };
 

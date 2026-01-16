@@ -28,9 +28,9 @@ where
     W: WorkerTrait<DB> + Send + Sync + Serialize + 'static,
 {
     let config = WorkerConfig {
-        id: format!("worker{id}"),
-        api_url: format!("http://worker{id}"),
-        taskdb_url: format!("postgresql://worker{id}"),
+        id: id.to_string(),
+        api_url: format!("http://{id}"),
+        taskdb_url: format!("postgresql://{id}"),
         max_cycles: 1000,
     };
 
@@ -67,7 +67,7 @@ where
         }),
     };
 
-    db.new_job_request(&request).await?;
+    db.insert_job_request(&request).await?;
 
     Ok(request)
 }
@@ -82,7 +82,7 @@ where
     DB: HanchoDB + Send + Sync + 'static,
 {
     let job_id = Uuid::new_v4().to_string();
-    db.new_worker_job(worker_id, &job_id, request_id, expected_by)
+    db.insert_worker_job(worker_id, &job_id, request_id, expected_by)
         .await?;
 
     Ok(job_id)

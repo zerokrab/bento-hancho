@@ -1,6 +1,7 @@
 use crate::db::types::BentoUuid;
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker_registry::worker::WorkerJobState;
+pub(crate) use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::Context;
 use anyhow::Result;
 use sqlx::PgPool;
@@ -9,11 +10,9 @@ use taskdb::JobState;
 use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::ExecutorResp;
-pub(crate) use crate::worker_registry::worker::errors::WorkerErr;
 
-const DEFAULT_USER_ID: &str = "";
-const MAX_RETRIES: usize = 5;
-
+const DEFAULT_TASKDB_USER_ID: &str = "";
+const TASKDB_MAX_RETRIES: usize = 5;
 
 pub trait BentoTaskDB {
     async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, WorkerErr>;
@@ -53,7 +52,7 @@ impl TaskDbPool {
                     return Ok(res);
                 }
                 Err(e) => {
-                    if attempts >= MAX_RETRIES {
+                    if attempts >= TASKDB_MAX_RETRIES {
                         return Err(WorkerErr::TaskDbConnectionFailed);
                     } else {
                         tracing::warn!("Failed to connect to taskdb, retrying (err={})", e);
@@ -88,7 +87,7 @@ impl BentoTaskDB for TaskDbPool {
             let res: Result<JobState, sqlx::Error> = sqlx_execute_with_metrics(
                 sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
                     .bind(&job_id)
-                    .bind(DEFAULT_USER_ID)
+                    .bind(DEFAULT_TASKDB_USER_ID)
                     .fetch_one(&self.pool),
                 self.metrics.clone(),
                 &self.worker_id,

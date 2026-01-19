@@ -1,7 +1,7 @@
-use thiserror::Error;
-use tokio::sync::mpsc::error::SendError;
 use crate::db::errors::HanchoDbErr;
 use crate::job_queue::WorkerUpdate;
+use thiserror::Error;
+use tokio::sync::mpsc::error::SendError;
 
 #[derive(Error, Debug)]
 pub enum WorkerErr {
@@ -9,6 +9,10 @@ pub enum WorkerErr {
     HanchoDbError(HanchoDbErr),
     #[error("Failed to send job update: {0}")]
     ChannelSendFailed(SendError<WorkerUpdate>),
+    #[error("Failed to connect to worker rest api")]
+    BentoApiConnectionFailed,
+    #[error("Request to bento api failed: {0}")]
+    BentoApiError(#[from] bonsai_sdk::SdkErr),
     #[error("Failed to connect to worker taskdb")]
     TaskDbConnectionFailed,
     #[error("sqlx error: {0}")]

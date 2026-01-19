@@ -1,14 +1,14 @@
 mod bento;
+mod errors;
 #[cfg(test)]
 pub mod mock;
 mod taskdb;
-mod errors;
 
 use crate::db::HanchoDB;
 use crate::db::types::{ExecStats, JobParams, JobRequestId, WorkerId};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::taskdb::{BentoTaskDB, WorkerErr, TaskDbPool};
+use crate::worker_registry::worker::taskdb::{BentoTaskDB, TaskDbPool, WorkerErr};
 use ::taskdb::JobState;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -404,7 +404,16 @@ mod tests {
         Ok(worker)
     }
 
-    async fn init_test(pool: SqlitePool) -> Result<(Arc<HanchoSQLiteDB>, Sender<WorkerUpdate>, Receiver<WorkerUpdate>, Arc<RwLock<WorkerJobState>>, MockWorker<HanchoSQLiteDB>, MockTaskDbPool)> {
+    async fn init_test(
+        pool: SqlitePool,
+    ) -> Result<(
+        Arc<HanchoSQLiteDB>,
+        Sender<WorkerUpdate>,
+        Receiver<WorkerUpdate>,
+        Arc<RwLock<WorkerJobState>>,
+        MockWorker<HanchoSQLiteDB>,
+        MockTaskDbPool,
+    )> {
         init_logger();
 
         let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
@@ -467,7 +476,7 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_done(pool: SqlitePool) -> Result<()> {
-        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
@@ -493,7 +502,7 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_failed(pool: SqlitePool) -> Result<()> {
-        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
@@ -518,7 +527,7 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_timeout(pool: SqlitePool) -> Result<()> {
-        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(
@@ -550,7 +559,7 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_connection_failed(pool: SqlitePool) -> Result<()> {
-        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(
@@ -559,7 +568,7 @@ mod tests {
             db.as_ref(),
             Some(Utc::now() - Duration::from_secs(10)),
         )
-            .await?;
+        .await?;
 
         taskdb_pool.set_next_job_state(Err(WorkerErr::TaskDbConnectionFailed));
 
@@ -571,7 +580,7 @@ mod tests {
             tx.clone(),
             None,
         )
-            .await;
+        .await;
 
         assert!(err.is_err());
         match err {

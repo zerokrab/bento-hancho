@@ -1,5 +1,3 @@
-use std::cell::RefCell;
-use std::ops::Deref;
 use crate::db::types::{BentoUuid, JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::WorkerUpdate;
@@ -10,6 +8,8 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde::ser::SerializeStruct;
+use std::cell::RefCell;
+use std::ops::Deref;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
@@ -115,7 +115,10 @@ impl MockTaskDbPool {
 
 impl BentoTaskDB for MockTaskDbPool {
     async fn get_job_state(&self, _job_id: &BentoUuid) -> Result<taskdb::JobState, WorkerErr> {
-        self.next_job_state.borrow_mut().take().expect("No next job state set")
+        self.next_job_state
+            .borrow_mut()
+            .take()
+            .expect("No next job state set")
     }
 
     async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr> {

@@ -4,12 +4,12 @@ use crate::db::types::{
 use crate::worker_registry::worker::WorkerConfig;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use errors::DbError;
+use errors::HanchoDbErr;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::str::FromStr;
 use taskdb::JobState;
 
-mod errors;
+pub(crate) mod errors;
 pub(crate) mod types;
 
 #[derive(Clone)]
@@ -19,22 +19,22 @@ pub struct HanchoSQLiteDB {
 
 #[async_trait]
 pub trait HanchoDB {
-    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), DbError>;
+    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr>;
 
-    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), DbError>;
+    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr>;
 
-    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, DbError>;
+    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr>;
 
-    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, DbError>;
-    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), DbError>;
+    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr>;
+    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr>;
 
-    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, DbError>;
+    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr>;
 
     async fn update_job_request_state(
         &self,
         job_id: &JobRequestId,
         state: JobState,
-    ) -> Result<(), DbError>;
+    ) -> Result<(), HanchoDbErr>;
 
     async fn insert_worker_job(
         &self,
@@ -42,37 +42,37 @@ pub trait HanchoDB {
         job_id: &BentoUuid,
         request_id: &JobRequestId,
         expected_by: Option<DateTime<Utc>>,
-    ) -> Result<(), DbError>;
+    ) -> Result<(), HanchoDbErr>;
 
-    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, DbError>;
+    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, HanchoDbErr>;
 
     async fn get_worker_jobs_by_request_id(
         &self,
         request_id: &JobRequestId,
-    ) -> Result<Vec<WorkerJobEntry>, DbError>;
+    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr>;
 
     async fn get_running_worker_jobs(
         &self,
         worker_id: &WorkerId,
-    ) -> Result<Vec<WorkerJobEntry>, DbError>;
+    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr>;
 
     async fn update_worker_job_state(
         &self,
         bento_job_id: &BentoUuid,
         state: JobState,
-    ) -> Result<(), DbError>;
+    ) -> Result<(), HanchoDbErr>;
 
-    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError>;
+    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr>;
 
     async fn get_exec_stats(
         &self,
         image_id: &str,
         input_id: &str,
-    ) -> Result<Option<ExecStats>, DbError>;
+    ) -> Result<Option<ExecStats>, HanchoDbErr>;
 }
 
 impl HanchoSQLiteDB {
-    pub async fn new(db_path: &str) -> Result<HanchoSQLiteDB, DbError> {
+    pub async fn new(db_path: &str) -> Result<HanchoSQLiteDB, HanchoDbErr> {
         let opts = SqliteConnectOptions::from_str(db_path)?
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .create_if_missing(true)
@@ -97,21 +97,21 @@ impl HanchoSQLiteDB {
     }
 
     #[cfg(test)]
-    pub async fn from(pool: &SqlitePool) -> Result<HanchoSQLiteDB, DbError> {
+    pub async fn from(pool: &SqlitePool) -> Result<HanchoSQLiteDB, HanchoDbErr> {
         Ok(HanchoSQLiteDB { pool: pool.clone() })
     }
 }
 
 #[async_trait]
 impl HanchoDB for HanchoSQLiteDB {
-    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), DbError> {
+    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {
         let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
             .bind(&config.id)
             .fetch_optional(&self.pool)
             .await?;
 
         if res.is_some() {
-            return Err(DbError::WorkerAlreadyExists(config.id.to_string()));
+            return Err(HanchoDbErr::WorkerAlreadyExists(config.id.to_string()));
         }
 
         sqlx::query(
@@ -127,7 +127,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), DbError> {
+    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr> {
         let res = sqlx::query("DELETE FROM workers WHERE id = $1")
             .bind(&worker_id)
             .execute(&self.pool)
@@ -135,11 +135,11 @@ impl HanchoDB for HanchoSQLiteDB {
 
         match res {
             Ok(_) => Ok(()),
-            Err(e) => Err(DbError::SqlErr(e)),
+            Err(e) => Err(HanchoDbErr::SqlErr(e)),
         }
     }
 
-    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, DbError> {
+    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr> {
         let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
             .bind(&worker_id)
             .fetch_optional(&self.pool)
@@ -148,11 +148,11 @@ impl HanchoDB for HanchoSQLiteDB {
         if let Some(worker) = res {
             Ok(worker)
         } else {
-            Err(DbError::SqlErr(sqlx::Error::RowNotFound))
+            Err(HanchoDbErr::SqlErr(sqlx::Error::RowNotFound))
         }
     }
 
-    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, DbError> {
+    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr> {
         let res: Vec<WorkerConfig> = sqlx::query_as("SELECT * FROM workers")
             .fetch_all(&self.pool)
             .await?;
@@ -160,7 +160,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(res)
     }
 
-    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), DbError> {
+    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr> {
         let (job_type, job_params, job_status) = match &job.params {
             JobParams::Stark(params) => (
                 "Stark",
@@ -170,7 +170,7 @@ impl HanchoDB for HanchoSQLiteDB {
                         serde_json::to_string(status).expect("Failed to serialize stark status")
                     }
                     JobStatus::Snark(_) => {
-                        return Err(DbError::UnexpectedError(
+                        return Err(HanchoDbErr::UnexpectedError(
                             "Found snark status for stark job".to_string(),
                         ));
                     }
@@ -184,7 +184,7 @@ impl HanchoDB for HanchoSQLiteDB {
                         serde_json::to_string(status).expect("Failed to serialize snark status")
                     }
                     JobStatus::Stark(_) => {
-                        return Err(DbError::UnexpectedError(
+                        return Err(HanchoDbErr::UnexpectedError(
                             "Found stark status for snark job".to_string(),
                         ));
                     }
@@ -208,7 +208,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, DbError> {
+    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr> {
         let row = sqlx::query("SELECT * FROM requests WHERE id = $1")
             .bind(&job_id)
             .fetch_optional(&self.pool)
@@ -216,7 +216,7 @@ impl HanchoDB for HanchoSQLiteDB {
 
         let job = match row {
             Some(row) => JobRequest::from_row(&row),
-            None => return Err(DbError::JobRequestNotFound(job_id.to_string())),
+            None => return Err(HanchoDbErr::JobRequestNotFound(job_id.to_string())),
         };
 
         Ok(job)
@@ -226,7 +226,7 @@ impl HanchoDB for HanchoSQLiteDB {
         &self,
         job_id: &JobRequestId,
         state: JobState,
-    ) -> Result<(), DbError> {
+    ) -> Result<(), HanchoDbErr> {
         let res = sqlx::query("UPDATE requests SET state = $1, last_updated = $2 WHERE id = $3")
             .bind(&state)
             .bind(Utc::now())
@@ -235,7 +235,7 @@ impl HanchoDB for HanchoSQLiteDB {
             .await?;
 
         if res.rows_affected() == 0 {
-            return Err(DbError::JobRequestNotFound(job_id.to_string()));
+            return Err(HanchoDbErr::JobRequestNotFound(job_id.to_string()));
         }
 
         Ok(())
@@ -247,7 +247,7 @@ impl HanchoDB for HanchoSQLiteDB {
         job_id: &BentoUuid,
         request_id: &JobRequestId,
         expected_by: Option<DateTime<Utc>>,
-    ) -> Result<(), DbError> {
+    ) -> Result<(), HanchoDbErr> {
         let job = WorkerJobEntry {
             id: job_id.clone(),
             worker_id: worker_id.clone(),
@@ -272,7 +272,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, DbError> {
+    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, HanchoDbErr> {
         let job = sqlx::query_as("SELECT * FROM worker_jobs WHERE id = $1")
             .bind(&job_id)
             .fetch_optional(&self.pool)
@@ -280,14 +280,14 @@ impl HanchoDB for HanchoSQLiteDB {
 
         match job {
             Some(job) => Ok(job),
-            None => Err(DbError::WorkerJobNotFound(job_id.clone())),
+            None => Err(HanchoDbErr::WorkerJobNotFound(job_id.clone())),
         }
     }
 
     async fn get_worker_jobs_by_request_id(
         &self,
         request_id: &JobRequestId,
-    ) -> Result<Vec<WorkerJobEntry>, DbError> {
+    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr> {
         let res: Vec<WorkerJobEntry> =
             sqlx::query_as("SELECT * FROM worker_jobs WHERE request_id = $1")
                 .bind(request_id)
@@ -300,7 +300,7 @@ impl HanchoDB for HanchoSQLiteDB {
     async fn get_running_worker_jobs(
         &self,
         worker_id: &WorkerId,
-    ) -> Result<Vec<WorkerJobEntry>, DbError> {
+    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr> {
         let jobs: Vec<WorkerJobEntry> =
             sqlx::query_as("SELECT * FROM worker_jobs WHERE state = 'running' AND worker_id = $1")
                 .bind(worker_id)
@@ -314,7 +314,7 @@ impl HanchoDB for HanchoSQLiteDB {
         &self,
         worker_job_id: &BentoUuid,
         state: JobState,
-    ) -> Result<(), DbError> {
+    ) -> Result<(), HanchoDbErr> {
         let res = sqlx::query("UPDATE worker_jobs SET state = $1, last_updated = $2 WHERE id = $3")
             .bind(state)
             .bind(Utc::now())
@@ -323,13 +323,13 @@ impl HanchoDB for HanchoSQLiteDB {
             .await?;
 
         if res.rows_affected() == 0 {
-            return Err(DbError::WorkerJobNotFound(worker_job_id.clone()));
+            return Err(HanchoDbErr::WorkerJobNotFound(worker_job_id.clone()));
         }
 
         Ok(())
     }
 
-    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), DbError> {
+    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr> {
         sqlx::query("INSERT INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
             .bind(&stats.image_id)
             .bind(&stats.input_id)
@@ -346,7 +346,7 @@ impl HanchoDB for HanchoSQLiteDB {
         &self,
         image_id: &str,
         input_id: &str,
-    ) -> Result<Option<ExecStats>, DbError> {
+    ) -> Result<Option<ExecStats>, HanchoDbErr> {
         let res = sqlx::query_as("SELECT * FROM exec_stats WHERE image_id = $1 AND input_id = $2")
             .bind(image_id)
             .bind(input_id)

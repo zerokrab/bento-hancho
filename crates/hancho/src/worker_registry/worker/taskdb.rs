@@ -9,36 +9,16 @@ use taskdb::JobState;
 use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::ExecutorResp;
+pub(crate) use crate::worker_registry::worker::errors::WorkerErr;
 
 const DEFAULT_USER_ID: &str = "";
 const MAX_RETRIES: usize = 5;
 
-#[derive(Error, Debug)]
-pub enum BentoTaskDbErr {
-    #[error("Failed to connect to worker taskdb")]
-    ConnectionFailed,
-    #[error("sqlx error: {0}")]
-    SqlxError(sqlx::Error),
-    #[error("Internal error: {0}")]
-    InternalErr(anyhow::Error),
-}
-
-impl From<sqlx::Error> for BentoTaskDbErr {
-    fn from(e: sqlx::Error) -> Self {
-        BentoTaskDbErr::SqlxError(e)
-    }
-}
-
-impl From<anyhow::Error> for BentoTaskDbErr {
-    fn from(e: anyhow::Error) -> Self {
-        BentoTaskDbErr::InternalErr(e)
-    }
-}
 
 pub trait BentoTaskDB {
-    async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, BentoTaskDbErr>;
-    async fn get_job_counts(&self) -> Result<WorkerJobState, BentoTaskDbErr>;
-    async fn get_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, BentoTaskDbErr>;
+    async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, WorkerErr>;
+    async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr>;
+    async fn get_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
 }
 
 #[derive(Clone)]
@@ -59,10 +39,10 @@ impl TaskDbPool {
 }
 
 impl TaskDbPool {
-    async fn with_retry<F, Fut, T>(&self, mut op: F) -> Result<T, BentoTaskDbErr>
+    async fn with_retry<F, Fut, T>(&self, mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, BentoTaskDbErr>>,
+        Fut: Future<Output = Result<T, WorkerErr>>,
     {
         let mut attempts = 0;
 
@@ -74,7 +54,7 @@ impl TaskDbPool {
                 }
                 Err(e) => {
                     if attempts >= MAX_RETRIES {
-                        return Err(BentoTaskDbErr::ConnectionFailed);
+                        return Err(WorkerErr::TaskDbConnectionFailed);
                     } else {
                         tracing::warn!("Failed to connect to taskdb, retrying (err={})", e);
                     }
@@ -83,7 +63,7 @@ impl TaskDbPool {
         }
     }
 
-    async fn get_job_count(&self, state: JobState) -> Result<i64, BentoTaskDbErr> {
+    async fn get_job_count(&self, state: JobState) -> Result<i64, WorkerErr> {
         let res: Result<i64, sqlx::Error> = sqlx_execute_with_metrics(
             sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE state = $1")
                 .bind(state)
@@ -95,13 +75,13 @@ impl TaskDbPool {
 
         match res {
             Ok(count) => Ok(count),
-            Err(e) => Err(BentoTaskDbErr::SqlxError(e)),
+            Err(e) => Err(WorkerErr::TaskDbSqlxError(e)),
         }
     }
 }
 
 impl BentoTaskDB for TaskDbPool {
-    async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, BentoTaskDbErr> {
+    async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, WorkerErr> {
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");
 
         self.with_retry(|| async move {
@@ -117,13 +97,13 @@ impl BentoTaskDB for TaskDbPool {
 
             return match res {
                 Ok(state) => Ok(state),
-                Err(e) => Err(BentoTaskDbErr::SqlxError(e)),
+                Err(e) => Err(WorkerErr::TaskDbSqlxError(e)),
             };
         })
         .await
     }
 
-    async fn get_job_counts(&self) -> Result<WorkerJobState, BentoTaskDbErr> {
+    async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr> {
         let running_jobs = self
             .with_retry(move || self.get_job_count(JobState::Running))
             .await?;
@@ -145,7 +125,7 @@ impl BentoTaskDB for TaskDbPool {
 
     // Modified from https://github.com/boundless-xyz/boundless/blob/095308eac91bebd151326d205e4b936a720a18a9/bento/crates/api/src/helpers.rs#L94-L103
     // TODO: Add retry logic here
-    async fn get_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, BentoTaskDbErr> {
+    async fn get_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr> {
         let uuid = Uuid::parse_str(job_id).context("Unable to parse job id as uuid")?;
 
         let res: sqlx::types::Json<ExecutorResp> = sqlx_execute_with_metrics(

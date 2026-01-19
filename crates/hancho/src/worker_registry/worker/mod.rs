@@ -2,14 +2,15 @@ mod bento;
 #[cfg(test)]
 pub mod mock;
 mod taskdb;
+mod errors;
 
 use crate::db::HanchoDB;
 use crate::db::types::{ExecStats, JobParams, JobRequestId, WorkerId};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::taskdb::{BentoTaskDB, BentoTaskDbErr, TaskDbPool};
+use crate::worker_registry::worker::taskdb::{BentoTaskDB, WorkerErr, TaskDbPool};
 use ::taskdb::JobState;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};
@@ -34,9 +35,9 @@ pub trait WorkerTrait<DB: HanchoDB> {
     where
         Self: Sized;
     fn id(&self) -> WorkerId;
-    async fn refresh_job_state(&mut self) -> Result<()>;
-    async fn start_monitor(&self) -> Result<()>;
-    async fn run_job(&self, job_id: &JobRequestId) -> Result<()>;
+    async fn refresh_job_state(&mut self) -> Result<(), WorkerErr>;
+    async fn start_monitor(&self) -> Result<(), WorkerErr>;
+    async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr>;
     async fn running_jobs(&self) -> u32;
 }
 
@@ -120,7 +121,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         self.cfg.id.clone()
     }
 
-    async fn refresh_job_state(&mut self) -> Result<()> {
+    async fn refresh_job_state(&mut self) -> Result<(), WorkerErr> {
         refresh_job_state_internal(
             self.job_state.clone(),
             &self.cfg.id,
@@ -132,7 +133,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         .await
     }
 
-    async fn start_monitor(&self) -> Result<()> {
+    async fn start_monitor(&self) -> Result<(), WorkerErr> {
         let job_state = self.job_state.clone();
         let worker_id = self.cfg.id.clone();
         let db = self.db.clone();
@@ -166,7 +167,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         Ok(())
     }
 
-    async fn run_job(&self, job_id: &JobRequestId) -> Result<()> {
+    async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr> {
         tracing::debug!("Worker {} starting job for request {}", self.cfg.id, job_id);
         let request = self.db.get_job_request(&job_id).await?;
 
@@ -240,7 +241,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
     taskdb_pool: Arc<T>,
     job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
-) -> Result<()> {
+) -> Result<(), WorkerErr> {
     let running_jobs = db
         .get_running_worker_jobs(&worker_id)
         .await
@@ -334,13 +335,13 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
                     .send(WorkerUpdate::JobFailed(job.request_id.clone()))
                     .await?;
             }
-            Err(BentoTaskDbErr::ConnectionFailed) => {
+            Err(WorkerErr::TaskDbConnectionFailed) => {
                 tracing::error!("Worker {} taskdb connection failed", worker_id);
                 job_updates
                     .send(WorkerUpdate::WorkerOffline(worker_id.clone()))
                     .await?;
 
-                return Err(anyhow!("Worker {} taskdb connection failed", worker_id));
+                return Err(WorkerErr::TaskDbConnectionFailed);
             }
             Err(e) => {
                 tracing::error!("Failed to query job state. worker={} err={}", worker_id, e);
@@ -385,6 +386,7 @@ mod tests {
     use crate::test_helpers::{init_job_request, init_logger, init_worker_job};
     use crate::worker_registry::worker::mock::{MockTaskDbPool, MockWorker};
     use sqlx::SqlitePool;
+    use tokio::sync::mpsc::Receiver;
 
     async fn init_worker_db<DB: HanchoDB + Send + Sync>(
         db: Arc<DB>,
@@ -400,6 +402,20 @@ mod tests {
         db.insert_worker(&worker_config).await?;
 
         Ok(worker)
+    }
+
+    async fn init_test(pool: SqlitePool) -> Result<(Arc<HanchoSQLiteDB>, Sender<WorkerUpdate>, Receiver<WorkerUpdate>, Arc<RwLock<WorkerJobState>>, MockWorker<HanchoSQLiteDB>, MockTaskDbPool)> {
+        init_logger();
+
+        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+
+        let worker = init_worker_db(db.clone(), tx.clone()).await?;
+
+        let job_state = Arc::new(RwLock::new(WorkerJobState::default()));
+        let taskdb_pool = MockTaskDbPool::new();
+
+        Ok((db, tx, rx, job_state, worker, taskdb_pool))
     }
 
     #[test]
@@ -451,19 +467,13 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_done(pool: SqlitePool) -> Result<()> {
-        init_logger();
-
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
-        let worker = init_worker_db(db.clone(), tx.clone()).await?;
-
-        let job_state = Arc::new(RwLock::new(WorkerJobState::default()));
-        let mut taskdb_pool = MockTaskDbPool::new();
+        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
 
-        taskdb_pool.set_next_job_state(JobState::Done);
+        taskdb_pool.set_next_job_state(Ok(JobState::Done));
+        taskdb_pool.set_next_exec_stats(10, 1000);
 
         refresh_job_state_internal(
             job_state,
@@ -483,20 +493,12 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_failed(pool: SqlitePool) -> Result<()> {
-        init_logger();
-
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
-
-        let worker = init_worker_db(db.clone(), tx.clone()).await?;
-
-        let job_state = Arc::new(RwLock::new(WorkerJobState::default()));
-        let mut taskdb_pool = MockTaskDbPool::new();
+        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
 
-        taskdb_pool.set_next_job_state(JobState::Failed);
+        taskdb_pool.set_next_job_state(Ok(JobState::Failed));
 
         refresh_job_state_internal(
             job_state,
@@ -516,15 +518,7 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_timeout(pool: SqlitePool) -> Result<()> {
-        init_logger();
-
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
-
-        let worker = init_worker_db(db.clone(), tx.clone()).await?;
-
-        let job_state = Arc::new(RwLock::new(WorkerJobState::default()));
-        let mut taskdb_pool = MockTaskDbPool::new();
+        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(
@@ -535,7 +529,7 @@ mod tests {
         )
         .await?;
 
-        taskdb_pool.set_next_job_state(JobState::Running);
+        taskdb_pool.set_next_job_state(Ok(JobState::Running));
         taskdb_pool.set_next_exec_stats(10, 1000);
 
         refresh_job_state_internal(
@@ -549,7 +543,45 @@ mod tests {
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, WorkerUpdate::JobDone(request.id.clone()));
+        assert_eq!(update, WorkerUpdate::JobFailed(request.id.clone()));
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn refresh_job_state_connection_failed(pool: SqlitePool) -> Result<()> {
+        let (db, tx,  mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+
+        let request = init_job_request("request1", db.as_ref()).await?;
+        init_worker_job(
+            &worker.id(),
+            &request.id,
+            db.as_ref(),
+            Some(Utc::now() - Duration::from_secs(10)),
+        )
+            .await?;
+
+        taskdb_pool.set_next_job_state(Err(WorkerErr::TaskDbConnectionFailed));
+
+        let err = refresh_job_state_internal(
+            job_state,
+            &worker.id(),
+            db.clone(),
+            Arc::new(taskdb_pool),
+            tx.clone(),
+            None,
+        )
+            .await;
+
+        assert!(err.is_err());
+        match err {
+            Err(WorkerErr::TaskDbConnectionFailed) => {}
+            _ => panic!("Expected TaskDbConnectionFailed error"),
+        }
+
+        let update = rx.recv().await.unwrap();
+
+        assert_eq!(update, WorkerUpdate::WorkerOffline(worker.id()));
 
         Ok(())
     }

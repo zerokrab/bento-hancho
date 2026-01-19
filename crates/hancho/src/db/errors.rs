@@ -2,7 +2,7 @@ use crate::db::types::{BentoUuid, JobRequestId};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
-pub enum DbError {
+pub enum HanchoDbErr {
     #[error("SQL Migration error")]
     MigrateErr(#[from] sqlx::migrate::MigrateError),
 
@@ -37,20 +37,20 @@ pub enum DbError {
     UnexpectedError(String),
 }
 
-impl From<sqlx::Error> for DbError {
+impl From<sqlx::Error> for HanchoDbErr {
     fn from(e: sqlx::Error) -> Self {
         if let sqlx::Error::Database(ref db_err) = e {
             let msg = db_err.message().to_string();
             if msg.contains("database is locked") {
-                return DbError::SqlDatabaseLocked(anyhow::anyhow!(msg));
+                return HanchoDbErr::SqlDatabaseLocked(anyhow::anyhow!(msg));
             }
             if db_err.is_unique_violation() {
-                return DbError::SqlUniqueViolation(e);
+                return HanchoDbErr::SqlUniqueViolation(e);
             }
         }
         match e {
-            sqlx::Error::PoolTimedOut => DbError::SqlPoolTimedOut(e),
-            _ => DbError::SqlErr(e),
+            sqlx::Error::PoolTimedOut => HanchoDbErr::SqlPoolTimedOut(e),
+            _ => HanchoDbErr::SqlErr(e),
         }
     }
 }

@@ -1,5 +1,5 @@
 mod bento;
-mod errors;
+pub mod errors;
 #[cfg(test)]
 pub mod mock;
 mod taskdb;

@@ -2,6 +2,7 @@ use crate::db::HanchoDB;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
+use crate::worker_registry::worker::errors::WorkerErr;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::Sender;
 
-pub(crate) mod worker;
+pub mod worker;
 
 type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
 pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
@@ -84,6 +85,11 @@ where
     pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
         self.workers.write().await.remove(worker_id);
         self.db.remove_worker(worker_id).await?;
+
+        if let Some(metrics) = &self.metrics {
+            metrics.dec_worker_count();
+        }
+
         tracing::debug!("Deregistered worker {}", worker_id);
         Ok(())
     }
@@ -148,11 +154,34 @@ where
             .get_mut(&worker_id)
             .ok_or(anyhow!("worker ID not found"))?;
 
-        worker.run_job(job_id).await?;
+        let res = worker.run_job(job_id).await;
 
-        tracing::debug!("Allocated job {} to worker {}", job_id, worker_id);
-
-        Ok(())
+        match res {
+            Ok(_) => {
+                tracing::debug!("Allocated job {} to worker {}", job_id, worker_id);
+                Ok(())
+            }
+            Err(e @ WorkerErr::BentoApiConnectionFailed)
+            | Err(e @ WorkerErr::TaskDbConnectionFailed) => {
+                tracing::error!(
+                    "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    job_id,
+                    worker_id,
+                    e
+                );
+                self.deregister_worker(&worker_id).await?;
+                Ok(())
+            }
+            Err(e) => {
+                tracing::error!(
+                    "Failed to allocate job {} to worker {}: {}",
+                    job_id,
+                    worker_id,
+                    e
+                );
+                Err(e.into())
+            }
+        }
     }
 }
 

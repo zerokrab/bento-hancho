@@ -65,24 +65,6 @@ pub struct Worker<DB> {
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
-impl<DB> Serialize for Worker<DB> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let mut state = serializer.serialize_struct("Worker", 7)?;
-        let job_state = self.job_state.blocking_read();
-        state.serialize_field("id", &self.cfg.id)?;
-        state.serialize_field("api_url", &self.cfg.api_url)?;
-        state.serialize_field("taskdb_url", &self.cfg.taskdb_url)?;
-        state.serialize_field("max_cycles", &self.cfg.max_cycles)?;
-        state.serialize_field("running_jobs", &job_state.running)?;
-        state.serialize_field("completed_jobs", &job_state.done)?;
-        state.serialize_field("failed_jobs", &job_state.failed)?;
-        state.end()
-    }
-}
-
 #[async_trait]
 impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
     async fn new(

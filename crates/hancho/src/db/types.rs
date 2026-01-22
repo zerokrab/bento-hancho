@@ -1,6 +1,7 @@
+use bonsai_sdk::responses::{SessionStatusRes, SnarkStatusRes};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
+use sqlx::{Column, Row};
 use sqlx::sqlite::SqliteRow;
 use sqlx::types::Json;
 use taskdb::JobState;
@@ -24,21 +25,11 @@ pub struct JobRequest {
 
 impl JobRequest {
     pub fn from_row(row: &SqliteRow) -> Self {
-        let job_type: String = row.get("job_type");
         let raw_job_params: String = row.get("params");
         let raw_job_status: String = row.get("status");
-
-        let (job_params, job_status) = match job_type.as_str() {
-            "Stark" => (
-                JobParams::Stark(serde_json::from_str(&raw_job_params).unwrap()),
-                JobStatus::Stark(serde_json::from_str(&raw_job_status).unwrap()),
-            ),
-            "Snark" => (
-                JobParams::Snark(serde_json::from_str(&raw_job_params).unwrap()),
-                JobStatus::Snark(serde_json::from_str(&raw_job_status).unwrap()),
-            ),
-            _ => panic!("Unknown job type: {}", job_type),
-        };
+        
+        let job_params: JobParams = serde_json::from_str(&raw_job_params).unwrap();
+        let job_status: JobStatus = serde_json::from_str(&raw_job_status).unwrap();
 
         JobRequest {
             id: row.get("id"),
@@ -53,7 +44,7 @@ impl JobRequest {
     }
 }
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Debug, Serialize, Deserialize)]
 pub enum JobParams {
     Stark(StarkParams),
     Snark(SnarkParams),
@@ -110,6 +101,19 @@ pub struct StarkStatus {
     pub stats: Option<SessionStats>,
 }
 
+impl From<SessionStatusRes> for StarkStatus {
+    fn from(value: SessionStatusRes) -> Self {
+        StarkStatus {
+            status: value.status,
+            receipt_url: value.receipt_url,
+            error_msg: value.error_msg,
+            state: value.state,
+            elapsed_time: value.elapsed_time,
+            stats: value.stats.map(|s| SessionStats::from(s)),
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
 pub struct SnarkStatus {
     pub status: String,
@@ -117,9 +121,29 @@ pub struct SnarkStatus {
     pub error_msg: Option<String>,
 }
 
+impl From<SnarkStatusRes> for SnarkStatus {
+    fn from(value: SnarkStatusRes) -> Self {
+        Self {
+            status: value.status,
+            output: value.output,
+            error_msg: value.error_msg,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 pub struct SessionStats {
     pub segments: usize,
     pub total_cycles: u64,
     pub cycles: u64,
+}
+
+impl From<bonsai_sdk::responses::SessionStats> for SessionStats {
+    fn from(v: bonsai_sdk::responses::SessionStats) -> Self {
+        Self {
+            segments: v.segments,
+            total_cycles: v.total_cycles,
+            cycles: v.cycles,
+        }
+    }
 }

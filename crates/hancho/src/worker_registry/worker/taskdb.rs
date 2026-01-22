@@ -5,9 +5,9 @@ pub(crate) use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::Context;
 use anyhow::Result;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
 use taskdb::JobState;
-use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::ExecutorResp;
 
@@ -23,17 +23,32 @@ pub trait BentoTaskDB {
 #[derive(Clone)]
 pub struct TaskDbPool {
     worker_id: String,
+    url: String,
     pool: PgPool,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
 impl TaskDbPool {
-    pub fn new(worker_id: String, pool: PgPool, metrics: Option<Arc<WorkerMetrics>>) -> Self {
-        Self {
+    pub async fn new(
+        worker_id: String,
+        url: &str,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(url)
+            .await
+            .context(format!(
+                "Failed to connect to worker {} taskdb ({})",
+                worker_id, url
+            ))?;
+
+        Ok(Self {
             worker_id,
+            url: url.to_string(),
             pool,
             metrics,
-        }
+        })
     }
 }
 
@@ -55,7 +70,11 @@ impl TaskDbPool {
                     if attempts >= TASKDB_MAX_RETRIES {
                         return Err(WorkerErr::TaskDbConnectionFailed);
                     } else {
-                        tracing::warn!("Failed to connect to taskdb, retrying (err={})", e);
+                        tracing::warn!(
+                            "Failed to connect to taskdb, retrying (url={} err={})",
+                            self.url,
+                            e
+                        );
                     }
                 }
             }

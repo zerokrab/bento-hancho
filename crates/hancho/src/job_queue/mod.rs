@@ -61,7 +61,14 @@ where
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
             }),
-            status: JobStatus::Stark(StarkStatus::default()),
+            status: JobStatus::Stark(StarkStatus {
+                status: "RUNNING".to_string(),
+                receipt_url: None,
+                error_msg: None,
+                state: None,
+                elapsed_time: None,
+                stats: None,
+            }),
         };
 
         self.db
@@ -94,7 +101,11 @@ where
                 session_id: reqs.session_id.clone(),
                 compression,
             }),
-            status: JobStatus::Snark(SnarkStatus::default()),
+            status: JobStatus::Snark(SnarkStatus{
+                status: "RUNNING".to_string(),
+                output: None,
+                error_msg: None,
+            }),
         };
 
         self.db

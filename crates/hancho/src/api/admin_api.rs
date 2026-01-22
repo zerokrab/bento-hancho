@@ -1,4 +1,5 @@
 use crate::api::rest_api::{AppError, AppState};
+use crate::worker_registry::WorkerStats;
 use crate::worker_registry::worker::WorkerConfig;
 use anyhow::{Context, Result};
 use axum::extract::State;
@@ -21,18 +22,18 @@ async fn register_worker(
     Ok(())
 }
 
-pub const WORKER_STATUS_PATH: &str = "/workers/status";
+pub const WORKER_STATS_PATH: &str = "/workers/stats";
 async fn get_worker_statuses(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<String>>, AppError> {
-    let workers = state.worker_registry.get_workers_json().await?;
+) -> Result<Json<Vec<WorkerStats>>, AppError> {
+    let stats = state.worker_registry.get_workers_stats().await?;
 
-    Ok(Json(workers))
+    Ok(Json(stats))
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(WORKER_REGISTER_PATH, put(register_worker))
-        .route(WORKER_STATUS_PATH, get(get_worker_statuses))
+        .route(WORKER_STATS_PATH, get(get_worker_statuses))
         .with_state(state)
 }

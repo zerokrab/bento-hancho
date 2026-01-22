@@ -1,4 +1,4 @@
-use crate::db::types::{
+pub use crate::db::types::{
     BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
 };
 use crate::worker_registry::worker::WorkerConfig;
@@ -34,6 +34,7 @@ pub trait HanchoDB {
         &self,
         job_id: &JobRequestId,
         state: JobState,
+        status: Option<&JobStatus>,
     ) -> Result<(), HanchoDbErr>;
 
     async fn insert_worker_job(
@@ -161,37 +162,14 @@ impl HanchoDB for HanchoSQLiteDB {
     }
 
     async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr> {
-        let (job_type, job_params, job_status) = match &job.params {
-            JobParams::Stark(params) => (
-                "Stark",
-                serde_json::to_string(&params).expect("Failed to serialize stark params"),
-                match &job.status {
-                    JobStatus::Stark(status) => {
-                        serde_json::to_string(status).expect("Failed to serialize stark status")
-                    }
-                    JobStatus::Snark(_) => {
-                        return Err(HanchoDbErr::UnexpectedError(
-                            "Found snark status for stark job".to_string(),
-                        ));
-                    }
-                },
-            ),
-            JobParams::Snark(params) => (
-                "Snark",
-                serde_json::to_string(&params).expect("Failed to serialize snark params"),
-                match &job.status {
-                    JobStatus::Snark(status) => {
-                        serde_json::to_string(status).expect("Failed to serialize snark status")
-                    }
-                    JobStatus::Stark(_) => {
-                        return Err(HanchoDbErr::UnexpectedError(
-                            "Found stark status for snark job".to_string(),
-                        ));
-                    }
-                },
-            ),
+        let job_params = serde_json::to_string(&job.params).expect("Failed to serialize job params");
+        let job_status = serde_json::to_string(&job.status).expect("Failed to serialize job status");
+        
+        let job_type = match job.params {
+            JobParams::Stark(_) => "Stark",
+            JobParams::Snark(_) => "Snark",
         };
-
+        
         sqlx::query("INSERT INTO requests (id, user_id, job_type, state, created_at, last_updated, retries, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(&job.id)
             .bind(&job.user_id)
@@ -226,13 +204,30 @@ impl HanchoDB for HanchoSQLiteDB {
         &self,
         job_id: &JobRequestId,
         state: JobState,
+        status: Option<&JobStatus>,
     ) -> Result<(), HanchoDbErr> {
-        let res = sqlx::query("UPDATE requests SET state = $1, last_updated = $2 WHERE id = $3")
-            .bind(&state)
-            .bind(Utc::now())
-            .bind(&job_id)
-            .execute(&self.pool)
-            .await?;
+        let res = match status {
+            Some(status) => {
+                let status = serde_json::to_string(status).expect("Failed to serialize request status");
+                tracing::info!("Update request, status json: {}", status);
+
+                sqlx::query("UPDATE requests SET state = $1, status = $2, last_updated = $3 WHERE id = $4")
+                    .bind(&state)
+                    .bind(&status)
+                    .bind(Utc::now())
+                    .bind(&job_id)
+                    .execute(&self.pool)
+                    .await?
+            },
+            None => {
+                sqlx::query("UPDATE requests SET state = $1, last_updated = $2 WHERE id = $3")
+                    .bind(&state)
+                    .bind(Utc::now())
+                    .bind(&job_id)
+                    .execute(&self.pool)
+                    .await?
+            }
+        };
 
         if res.rows_affected() == 0 {
             return Err(HanchoDbErr::JobRequestNotFound(job_id.to_string()));
@@ -359,9 +354,7 @@ impl HanchoDB for HanchoSQLiteDB {
 
 #[cfg(test)]
 mod tests {
-    use crate::db::types::{
-        BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, StarkParams, StarkStatus,
-    };
+    use crate::db::types::{BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, SnarkStatus, StarkParams, StarkStatus};
     use crate::db::{HanchoDB, HanchoSQLiteDB};
     use crate::worker_registry::worker::WorkerConfig;
     use anyhow::Result;
@@ -431,6 +424,7 @@ mod tests {
 
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
+        assert_eq!(res.state, JobState::Running);
 
         Ok(())
     }
@@ -448,7 +442,11 @@ mod tests {
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(job1.state, res.state);
 
-        db.update_job_request_state(&job1.id, JobState::Done)
+        db.update_job_request_state(&job1.id, JobState::Done, Some(&JobStatus::Snark(SnarkStatus {
+            status: "COMPLETED".to_string(),
+            output: Some("output".to_string()),
+            error_msg: None,
+        })))
             .await?;
 
         let res = db.get_job_request(&job1.id).await?;

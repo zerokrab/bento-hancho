@@ -5,7 +5,7 @@ use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::errors::WorkerErr;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -19,6 +19,12 @@ pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
     workers: WorkerMap<W>,
     job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WorkerStats {
+    pub cfg: WorkerConfig,
+    pub running_jobs: Vec<JobRequestId>,
 }
 
 impl<W, DB> WorkerRegistry<W, DB>
@@ -132,14 +138,22 @@ where
         Ok(worker_id.clone())
     }
 
-    pub async fn get_workers_json(&self) -> Result<Vec<String>> {
-        let map = self.workers.read().await;
-        let mut res = vec![];
-        for (_, worker) in map.iter() {
-            res.push(serde_json::to_string(&worker)?);
+    pub async fn get_workers_stats(&self) -> Result<Vec<WorkerStats>> {
+        let mut stats = vec![];
+        for cfg in self.db.get_all_worker_configs().await? {
+            stats.push(WorkerStats {
+                cfg: cfg.clone(),
+                running_jobs: self
+                    .db
+                    .get_running_worker_jobs(&cfg.id)
+                    .await?
+                    .iter()
+                    .map(|w| w.request_id.clone())
+                    .collect(),
+            });
         }
 
-        Ok(res)
+        Ok(stats)
     }
 
     pub async fn allocate_job(&self, job_id: &JobRequestId) -> Result<()> {

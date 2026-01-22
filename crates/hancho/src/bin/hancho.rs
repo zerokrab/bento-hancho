@@ -42,15 +42,17 @@ async fn main() -> Result<()> {
     let worker_registry =
         Arc::new(WorkerRegistry::new(db.clone(), updates_tx, Some(metrics.worker.clone())).await?);
 
-    let job_queue = Arc::new(JobQueue::new(
+    let mut job_queue = JobQueue::new(
         db.clone(),
         worker_registry.clone(),
         updates_rx,
-    ));
+    );
+
+    job_queue.start_monitor().await?;
 
     api::run(
         &args.api_args,
-        job_queue,
+        Arc::new(job_queue),
         worker_registry.clone(),
         metrics.clone(),
     )

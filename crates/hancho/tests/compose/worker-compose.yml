@@ -1,6 +1,6 @@
 x-base-environment: &base-environment
-  DATABASE_URL: postgresql://worker:password@${WORKER_NAME}-postgres:${POSTGRES_PORT:-5432}/taskdb
-  REDIS_URL: redis://${WORKER_NAME}-valkey:6379
+  DATABASE_URL: postgresql://worker:password@${WORKER_NAME:-worker}-postgres:${POSTGRES_PORT:-5432}/taskdb
+  REDIS_URL: redis://${WORKER_NAME:-worker}-valkey:6379
   S3_URL: http://minio:9000
   S3_BUCKET: workflow
   S3_ACCESS_KEY: admin
@@ -25,13 +25,14 @@ x-agent-common: &agent-common
     - valkey
     - rest_api
   networks:
-    - hancho-test-net
+  - hancho-test-net
   environment:
     <<: *base-environment
 
 services:
   valkey:
-    hostname: "${WORKER_NAME}-valkey"
+    hostname: "${WORKER_NAME:-worker}-valkey"
+    container_name: "${WORKER_NAME:-worker}-valkey"
     image: valkey/valkey:9.0
     restart: always
     networks:
@@ -39,7 +40,8 @@ services:
     command: valkey-server --maxmemory-policy allkeys-lru --save 900 1 --appendonly yes
 
   postgres:
-    hostname: "${WORKER_NAME}-postgres"
+    hostname: "${WORKER_NAME:-worker}-postgres"
+    container_name: "${WORKER_NAME:-worker}-postgres"
     image: postgres:16.3-bullseye
     restart: always
     networks:
@@ -63,7 +65,8 @@ services:
       - postgres
     environment:
       <<: *base-environment
-    hostname: "${WORKER_NAME}-rest_api"
+    hostname: "${WORKER_NAME:-worker}-rest_api"
+    container_name: "${WORKER_NAME:-worker}-rest_api"
     ports:
       - "${REST_API_PORT:-8081}:8081"
     networks:
@@ -71,14 +74,16 @@ services:
 
   aux_agent:
     <<: *agent-common
-    hostname: "${WORKER_NAME}-aux_agent"
+    hostname: "${WORKER_NAME:-worker}-aux_agent"
+    container_name: "${WORKER_NAME:-worker}-aux_agent"
     environment:
       <<: *base-environment
     entrypoint: /app/agent -t aux --monitor-requeue --redis-ttl ${REDIS_TTL:-57600}
 
   exec_agent:
     <<: *agent-common
-    hostname: "${WORKER_NAME}-exec_agent"
+    hostname: "${WORKER_NAME:-worker}-exec_agent"
+    container_name: "${WORKER_NAME:-worker}-exec_agent"
     environment:
       <<: *base-environment
       RISC0_KECCAK_PO2: ${RISC0_KECCAK_PO2:-17}
@@ -86,14 +91,15 @@ services:
 
   prove_agent:
     <<: *agent-common
-    hostname: "${WORKER_NAME}-prove_agent"
+    hostname: "${WORKER_NAME:-worker}-prove_agent"
+    container_name: "${WORKER_NAME:-worker}-prove_agent"
     entrypoint: /app/agent -t prove --redis-ttl ${REDIS_TTL:-57600}
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: [ "${GPU_ID}" ]
+              device_ids: [ "${GPU_ID:-0}" ]
               capabilities: [ gpu ]
 
 

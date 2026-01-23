@@ -1,18 +1,19 @@
-use bonsai_sdk::non_blocking::Client;
-use tokio::{try_join};
-use hancho::api::client::HanchoClient;
 use crate::docker::{setup_docker_manager, setup_docker_worker};
-use crate::{init_logger, setup_workers, HANCHO_URL};
-use crate::utils::{create_snark_job, create_stark_job, wait_for_stark_job_completion, wait_for_snark_job_completion};
+use crate::utils::{
+    create_snark_job, create_stark_job, wait_for_snark_job_completion,
+    wait_for_stark_job_completion,
+};
+use crate::{HANCHO_URL, init_logger, setup_workers};
+use bonsai_sdk::non_blocking::Client;
+use hancho::api::client::HanchoClient;
+use tokio::try_join;
 
 #[tokio::test]
 async fn test_create_stark_job() -> anyhow::Result<()> {
     init_logger();
 
-    let (_worker1, _worker2) = try_join!(
-        setup_docker_worker(1, true),
-        setup_docker_worker(2, true),
-    )?;
+    let (_worker1, _worker2) =
+        try_join!(setup_docker_worker(1, true), setup_docker_worker(2, true),)?;
 
     let _manager = setup_docker_manager(true).await?; // Started last => dropped last
 

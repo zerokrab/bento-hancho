@@ -1,3 +1,4 @@
+use crate::db::types::BentoJobState;
 pub use crate::db::types::{
     BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
 };
@@ -7,7 +8,6 @@ use chrono::{DateTime, Utc};
 use errors::HanchoDbErr;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use std::str::FromStr;
-use taskdb::JobState;
 
 pub(crate) mod errors;
 pub(crate) mod types;
@@ -26,6 +26,7 @@ pub trait HanchoDB {
     async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr>;
 
     async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr>;
+
     async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr>;
 
     async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr>;
@@ -33,8 +34,13 @@ pub trait HanchoDB {
     async fn update_job_request_state(
         &self,
         job_id: &JobRequestId,
-        state: JobState,
-        status: Option<&JobStatus>,
+        state: BentoJobState,
+    ) -> Result<(), HanchoDbErr>;
+
+    async fn update_job_request_state_and_status(
+        &self,
+        job_id: &JobRequestId,
+        status: &JobStatus,
     ) -> Result<(), HanchoDbErr>;
 
     async fn insert_worker_job(
@@ -57,10 +63,12 @@ pub trait HanchoDB {
         worker_id: &WorkerId,
     ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr>;
 
+    async fn count_running_worker_jobs(&self, worker_id: &WorkerId) -> Result<u32, HanchoDbErr>;
+
     async fn update_worker_job_state(
         &self,
-        bento_job_id: &BentoUuid,
-        state: JobState,
+        job_id: &BentoUuid,
+        state: BentoJobState,
     ) -> Result<(), HanchoDbErr>;
 
     async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr>;
@@ -161,23 +169,20 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(res)
     }
 
-    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr> {
-        let job_params = serde_json::to_string(&job.params).expect("Failed to serialize job params");
-        let job_status = serde_json::to_string(&job.status).expect("Failed to serialize job status");
-        
-        let job_type = match job.params {
-            JobParams::Stark(_) => "Stark",
-            JobParams::Snark(_) => "Snark",
-        };
-        
-        sqlx::query("INSERT INTO requests (id, user_id, job_type, state, created_at, last_updated, retries, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-            .bind(&job.id)
-            .bind(&job.user_id)
-            .bind(&job_type)
-            .bind(&job.state)
-            .bind(&job.created_at)
-            .bind(&job.last_updated)
-            .bind(job.retries)
+    async fn insert_job_request(&self, request: &JobRequest) -> Result<(), HanchoDbErr> {
+        let job_params =
+            serde_json::to_string(&request.params).expect("Failed to serialize job params");
+        let job_status =
+            serde_json::to_string(&request.status).expect("Failed to serialize job status");
+
+        sqlx::query("INSERT INTO requests (id, user_id, state, created_at, last_updated, retries, proof_type, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+            .bind(&request.id)
+            .bind(&request.user_id)
+            .bind(&request.state.to_string())
+            .bind(&request.created_at)
+            .bind(&request.last_updated)
+            .bind(request.retries)
+            .bind(&request.proof_type.to_string())
             .bind(&job_params)
             .bind(&job_status)
             .execute(&self.pool)
@@ -203,34 +208,49 @@ impl HanchoDB for HanchoSQLiteDB {
     async fn update_job_request_state(
         &self,
         job_id: &JobRequestId,
-        state: JobState,
-        status: Option<&JobStatus>,
+        state: BentoJobState,
     ) -> Result<(), HanchoDbErr> {
-        let res = match status {
-            Some(status) => {
-                let status = serde_json::to_string(status).expect("Failed to serialize request status");
-                tracing::info!("Update request, status json: {}", status);
-
-                sqlx::query("UPDATE requests SET state = $1, status = $2, last_updated = $3 WHERE id = $4")
-                    .bind(&state)
-                    .bind(&status)
-                    .bind(Utc::now())
-                    .bind(&job_id)
-                    .execute(&self.pool)
-                    .await?
-            },
-            None => {
-                sqlx::query("UPDATE requests SET state = $1, last_updated = $2 WHERE id = $3")
-                    .bind(&state)
-                    .bind(Utc::now())
-                    .bind(&job_id)
-                    .execute(&self.pool)
-                    .await?
-            }
-        };
+        let res = sqlx::query("UPDATE requests SET state = $1, last_updated = $2 WHERE id = $3")
+            .bind(&state)
+            .bind(Utc::now())
+            .bind(&job_id)
+            .execute(&self.pool)
+            .await?;
 
         if res.rows_affected() == 0 {
             return Err(HanchoDbErr::JobRequestNotFound(job_id.to_string()));
+        }
+
+        Ok(())
+    }
+
+    async fn update_job_request_state_and_status(
+        &self,
+        request_id: &JobRequestId,
+        status: &JobStatus,
+    ) -> Result<(), HanchoDbErr> {
+        let state = match status {
+            // Yes, status == state, blame bento
+            JobStatus::Stark { status, .. } => status,
+            JobStatus::Snark { status, .. } => status,
+        };
+
+        let status = serde_json::to_string(&status).or(Err(HanchoDbErr::UnexpectedError(
+            "Json encoding failed".into(),
+        )))?;
+
+        let res = sqlx::query(
+            "UPDATE requests SET status = $1, state= $2, last_updated = $3 WHERE id = $4",
+        )
+        .bind(&status)
+        .bind(state)
+        .bind(Utc::now())
+        .bind(request_id)
+        .execute(&self.pool)
+        .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(HanchoDbErr::JobRequestNotFound(request_id.clone()));
         }
 
         Ok(())
@@ -247,7 +267,7 @@ impl HanchoDB for HanchoSQLiteDB {
             id: job_id.clone(),
             worker_id: worker_id.clone(),
             request_id: request_id.clone(),
-            state: JobState::Running,
+            state: BentoJobState::RUNNING,
             created_at: Utc::now(),
             expected_by,
             last_updated: None,
@@ -257,7 +277,7 @@ impl HanchoDB for HanchoSQLiteDB {
             .bind(&job.id)
             .bind(&job.worker_id)
             .bind(&job.request_id)
-            .bind(&job.state)
+            .bind(&job.state.to_string())
             .bind(&job.created_at)
             .bind(&job.expected_by)
             .bind(&job.last_updated)
@@ -297,7 +317,8 @@ impl HanchoDB for HanchoSQLiteDB {
         worker_id: &WorkerId,
     ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr> {
         let jobs: Vec<WorkerJobEntry> =
-            sqlx::query_as("SELECT * FROM worker_jobs WHERE state = 'running' AND worker_id = $1")
+            sqlx::query_as("SELECT * FROM worker_jobs WHERE state = $1 AND worker_id = $2")
+                .bind(BentoJobState::RUNNING)
                 .bind(worker_id)
                 .fetch_all(&self.pool)
                 .await?;
@@ -305,20 +326,32 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(jobs)
     }
 
+    async fn count_running_worker_jobs(&self, worker_id: &WorkerId) -> Result<u32, HanchoDbErr> {
+        let count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM worker_jobs WHERE state = $1 AND worker_id = $2",
+        )
+        .bind(BentoJobState::RUNNING)
+        .bind(worker_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(count)
+    }
+
     async fn update_worker_job_state(
         &self,
-        worker_job_id: &BentoUuid,
-        state: JobState,
+        job_id: &BentoUuid,
+        state: BentoJobState,
     ) -> Result<(), HanchoDbErr> {
         let res = sqlx::query("UPDATE worker_jobs SET state = $1, last_updated = $2 WHERE id = $3")
             .bind(state)
             .bind(Utc::now())
-            .bind(worker_job_id)
+            .bind(job_id)
             .execute(&self.pool)
             .await?;
 
         if res.rows_affected() == 0 {
-            return Err(HanchoDbErr::WorkerJobNotFound(worker_job_id.clone()));
+            return Err(HanchoDbErr::WorkerJobNotFound(job_id.clone()));
         }
 
         Ok(())
@@ -354,14 +387,16 @@ impl HanchoDB for HanchoSQLiteDB {
 
 #[cfg(test)]
 mod tests {
-    use crate::db::types::{BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, SnarkStatus, StarkParams, StarkStatus};
+    use crate::db::types::{
+        BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, ProofType,
+    };
     use crate::db::{HanchoDB, HanchoSQLiteDB};
+    use crate::test_helpers::init_logger;
     use crate::worker_registry::worker::WorkerConfig;
     use anyhow::Result;
     use chrono::Utc;
     use sqlx::SqlitePool;
     use std::str::FromStr;
-    use taskdb::JobState;
 
     fn create_worker_config(id: u32) -> WorkerConfig {
         WorkerConfig {
@@ -376,23 +411,31 @@ mod tests {
         JobRequest {
             id: id.to_string(),
             user_id: "".to_string(),
-            state: JobState::Running,
+            state: BentoJobState::RUNNING,
             created_at: Utc::now(),
             last_updated: None,
             retries: 0,
-            params: JobParams::Stark(StarkParams {
+            proof_type: ProofType::Stark,
+            params: JobParams::Stark {
                 image_id: "".to_string(),
                 input_id: "".to_string(),
                 assumptions: Default::default(),
                 exec_only: false,
                 exec_cycle_limit: None,
-            }),
-            status: JobStatus::Stark(StarkStatus::default()),
+            },
+            status: JobStatus::Stark {
+                status: BentoJobState::RUNNING,
+                receipt_url: None,
+                error_msg: None,
+                state: None,
+                elapsed_time: None,
+                stats: None,
+            },
         }
     }
 
     #[sqlx::test]
-    async fn insert_and_get_workers(pool: SqlitePool) -> Result<()> {
+    async fn insert_get_remove_workers(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
@@ -406,6 +449,11 @@ mod tests {
 
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 2);
+
+        db.remove_worker(&worker1.id).await?;
+
+        let workers = db.get_all_worker_configs().await?;
+        assert_eq!(workers.len(), 1);
 
         Ok(())
     }
@@ -424,13 +472,13 @@ mod tests {
 
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
-        assert_eq!(res.state, JobState::Running);
+        assert_eq!(res.state, BentoJobState::RUNNING);
 
         Ok(())
     }
 
     #[sqlx::test]
-    async fn update_job_state(pool: SqlitePool) -> Result<()> {
+    async fn update_request_state(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
@@ -442,21 +490,17 @@ mod tests {
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(job1.state, res.state);
 
-        db.update_job_request_state(&job1.id, JobState::Done, Some(&JobStatus::Snark(SnarkStatus {
-            status: "COMPLETED".to_string(),
-            output: Some("output".to_string()),
-            error_msg: None,
-        })))
+        db.update_job_request_state(&job1.id, BentoJobState::SUCCEEDED)
             .await?;
 
         let res = db.get_job_request(&job1.id).await?;
-        assert_eq!(JobState::Done, res.state);
+        assert_eq!(BentoJobState::SUCCEEDED, res.state);
 
         Ok(())
     }
 
     #[sqlx::test]
-    async fn insert_and_get_worker_job(pool: SqlitePool) -> Result<()> {
+    async fn update_request_state_and_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
@@ -465,21 +509,62 @@ mod tests {
         let job1 = create_job_request("job1");
         db.insert_job_request(&job1).await?;
 
-        let worker_job_id = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
+        let res = db.get_job_request(&job1.id).await?;
+        assert_eq!(job1.state, res.state);
+        assert_eq!(job1.status, res.status);
 
-        db.insert_worker_job(&worker1.id, &worker_job_id, &job1.id, None)
+        let new_status = JobStatus::Stark {
+            status: BentoJobState::FAILED,
+            receipt_url: Some(String::from("receipt")),
+            error_msg: Some(String::from("error")),
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        };
+
+        db.update_job_request_state_and_status(&job1.id, &new_status)
             .await?;
 
-        let worker_job = db.get_worker_job(&worker_job_id).await?;
+        let res = db.get_job_request(&job1.id).await?;
+        assert_eq!(BentoJobState::FAILED, res.state);
+        assert_eq!(new_status, res.status);
 
-        assert_eq!(worker_job.id, worker_job_id);
-        assert_eq!(worker_job.request_id, job1.id);
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_and_get_worker_jobs(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool).await?;
+
+        let worker1 = create_worker_config(1);
+        db.insert_worker(&worker1).await?;
+
+        let request = create_job_request("job1");
+        db.insert_job_request(&request).await?;
+
+        let job_id1 = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
+        let job_id2 = BentoUuid::from_str("00000000-0000-0000-0000-000000000002")?;
+
+        db.insert_worker_job(&worker1.id, &job_id1, &request.id, None)
+            .await?;
+
+        db.insert_worker_job(&worker1.id, &job_id2, &request.id, None)
+            .await?;
+
+        let worker_job = db.get_worker_job(&job_id1).await?;
+        assert_eq!(worker_job.id, job_id1);
+        assert_eq!(worker_job.request_id, request.id);
+
+        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
+        assert_eq!(jobs.len(), 2);
 
         Ok(())
     }
 
     #[sqlx::test]
     async fn update_and_get_running_worker_jobs(pool: SqlitePool) -> Result<()> {
+        init_logger();
+
         let db = HanchoSQLiteDB::from(&pool).await?;
 
         let worker1 = create_worker_config(1);
@@ -502,11 +587,17 @@ mod tests {
         let res = db.get_running_worker_jobs(&worker1.id).await?;
         assert_eq!(res.len(), 3);
 
-        db.update_worker_job_state(&worker_job_id2, JobState::Failed)
+        let count = db.count_running_worker_jobs(&worker1.id).await?;
+        assert_eq!(count, 3);
+
+        db.update_worker_job_state(&worker_job_id2, BentoJobState::FAILED)
             .await?;
 
         let res = db.get_running_worker_jobs(&worker1.id).await?;
         assert_eq!(res.len(), 2);
+
+        let count = db.count_running_worker_jobs(&worker1.id).await?;
+        assert_eq!(count, 2);
 
         Ok(())
     }

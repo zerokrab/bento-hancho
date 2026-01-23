@@ -1,15 +1,13 @@
+use crate::db::HanchoDB;
 use crate::db::types::{BentoUuid, JobRequestId, WorkerId};
-use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::taskdb::{BentoTaskDB, WorkerErr};
-use crate::worker_registry::worker::{WorkerConfig, WorkerJobState, WorkerTrait};
+use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use serde::Serialize;
-use serde::ser::SerializeStruct;
 use std::cell::RefCell;
-use std::ops::Deref;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
@@ -18,21 +16,21 @@ use workflow_common::ExecutorResp;
 #[derive(Clone, Serialize)]
 pub struct MockWorker<DB> {
     cfg: WorkerConfig,
-    jobs: WorkerJobState,
     db: Arc<DB>,
 }
 
-impl Serialize for MockWorker<HanchoSQLiteDB> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let mut state = serializer.serialize_struct("MockWorker", 2)?;
-        state.serialize_field("id", &self.cfg.id)?;
-        state.serialize_field("running_jobs", &self.jobs.running)?;
-        state.end()
-    }
-}
+// Required for ...
+// impl Serialize for MockWorker<HanchoSQLiteDB> {
+//     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+//     where
+//         S: serde::Serializer,
+//     {
+//         let mut state = serializer.serialize_struct("MockWorker", 2)?;
+//         state.serialize_field("id", &self.cfg.id)?;
+//         state.serialize_field("running_jobs", &self.jobs.running)?;
+//         state.end()
+//     }
+// }
 
 #[async_trait]
 impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
@@ -41,24 +39,18 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
         db: Arc<DB>,
         _job_updates: Sender<WorkerUpdate>,
         _metrics: Option<Arc<WorkerMetrics>>,
-    ) -> anyhow::Result<Self>
+    ) -> Result<Self>
     where
         Self: Sized,
     {
         Ok(Self {
             cfg: cfg.clone(),
-            jobs: Default::default(),
             db,
         })
     }
 
     fn id(&self) -> WorkerId {
         self.cfg.id.clone()
-    }
-
-    async fn refresh_job_state(&mut self) -> Result<(), WorkerErr> {
-        // Do nothing
-        Ok(())
     }
 
     async fn start_monitor(&self) -> Result<(), WorkerErr> {
@@ -73,16 +65,18 @@ impl<DB: HanchoDB + Sync + Send> WorkerTrait<DB> for MockWorker<DB> {
         Ok(())
     }
 
-    async fn running_jobs(&self) -> u32 {
-        self.jobs.running
+    async fn running_jobs(&self) -> Result<u32, WorkerErr> {
+        let res = self.db.count_running_worker_jobs(&self.cfg.id).await?;
+
+        Ok(res)
     }
 }
 
-impl<DB: HanchoDB> MockWorker<DB> {
-    pub fn set_job_state(&mut self, jobs: WorkerJobState) {
-        self.jobs = jobs
-    }
-}
+// impl<DB: HanchoDB> MockWorker<DB> {
+//     pub fn set_job_state(&mut self, jobs: WorkerJobState) {
+//         self.jobs = jobs
+//     }
+// }
 
 pub struct MockTaskDbPool {
     next_job_state: RefCell<Option<Result<taskdb::JobState, WorkerErr>>>,
@@ -119,10 +113,6 @@ impl BentoTaskDB for MockTaskDbPool {
             .borrow_mut()
             .take()
             .expect("No next job state set")
-    }
-
-    async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr> {
-        Ok(WorkerJobState::default())
     }
 
     async fn get_exec_stats(&self, _job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr> {

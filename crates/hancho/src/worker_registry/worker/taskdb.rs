@@ -1,6 +1,5 @@
 use crate::db::types::BentoUuid;
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
-use crate::worker_registry::worker::WorkerJobState;
 pub(crate) use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::Context;
 use anyhow::Result;
@@ -16,7 +15,6 @@ const TASKDB_MAX_RETRIES: usize = 5;
 
 pub trait BentoTaskDB {
     async fn get_job_state(&self, job_id: &BentoUuid) -> Result<JobState, WorkerErr>;
-    async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr>;
     async fn get_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
 }
 
@@ -80,22 +78,6 @@ impl TaskDbPool {
             }
         }
     }
-
-    async fn get_job_count(&self, state: JobState) -> Result<i64, WorkerErr> {
-        let res: Result<i64, sqlx::Error> = sqlx_execute_with_metrics(
-            sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE state = $1")
-                .bind(state)
-                .fetch_one(&self.pool),
-            self.metrics.clone(),
-            &self.worker_id,
-        )
-        .await;
-
-        match res {
-            Ok(count) => Ok(count),
-            Err(e) => Err(WorkerErr::TaskDbSqlxError(e)),
-        }
-    }
 }
 
 impl BentoTaskDB for TaskDbPool {
@@ -119,26 +101,6 @@ impl BentoTaskDB for TaskDbPool {
             };
         })
         .await
-    }
-
-    async fn get_job_counts(&self) -> Result<WorkerJobState, WorkerErr> {
-        let running_jobs = self
-            .with_retry(move || self.get_job_count(JobState::Running))
-            .await?;
-
-        let failed_jobs = self
-            .with_retry(move || self.get_job_count(JobState::Failed))
-            .await?;
-
-        let done_jobs = self
-            .with_retry(move || self.get_job_count(JobState::Done))
-            .await?;
-
-        Ok(WorkerJobState {
-            running: running_jobs as u32,
-            failed: failed_jobs as u32,
-            done: done_jobs as u32,
-        })
     }
 
     // Modified from https://github.com/boundless-xyz/boundless/blob/095308eac91bebd151326d205e4b936a720a18a9/bento/crates/api/src/helpers.rs#L94-L103

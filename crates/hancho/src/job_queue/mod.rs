@@ -1,10 +1,7 @@
 mod worker_updates;
 
 use crate::db::HanchoDB;
-use crate::db::types::{
-    JobParams, JobRequest, JobRequestId, JobStatus, SnarkParams, SnarkStatus, StarkParams,
-    StarkStatus,
-};
+use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
 pub(crate) use crate::job_queue::worker_updates::WorkerUpdate;
 use crate::job_queue::worker_updates::handle_worker_update;
 use crate::worker_registry::WorkerRegistry;
@@ -12,9 +9,7 @@ use crate::worker_registry::worker::WorkerTrait;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
-use serde::Serialize;
 use std::sync::Arc;
-use taskdb::JobState;
 use tokio::spawn;
 use tokio::sync::mpsc::Receiver;
 use uuid::Uuid;
@@ -31,7 +26,7 @@ pub struct JobQueue<DB: HanchoDB, W: WorkerTrait<DB>> {
 impl<DB, W> JobQueue<DB, W>
 where
     DB: HanchoDB + Send + Sync + 'static,
-    W: WorkerTrait<DB> + Send + Sync + Serialize + 'static,
+    W: WorkerTrait<DB> + Send + Sync + 'static,
 {
     pub fn new(
         db: Arc<DB>,
@@ -50,25 +45,26 @@ where
         let request = JobRequest {
             id: request_id.to_string(),
             user_id: api_key.to_string(),
-            state: JobState::Running,
+            state: BentoJobState::RUNNING,
             created_at: Utc::now(),
             last_updated: None,
             retries: 0,
-            params: JobParams::Stark(StarkParams {
+            proof_type: ProofType::Stark,
+            params: JobParams::Stark {
                 image_id: reqs.img.clone(),
                 input_id: reqs.input.clone(),
                 assumptions: Default::default(),
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
-            }),
-            status: JobStatus::Stark(StarkStatus {
-                status: "RUNNING".to_string(),
+            },
+            status: JobStatus::Stark {
+                status: BentoJobState::RUNNING,
                 receipt_url: None,
                 error_msg: None,
                 state: None,
                 elapsed_time: None,
                 stats: None,
-            }),
+            },
         };
 
         self.db
@@ -93,19 +89,20 @@ where
         let request = JobRequest {
             id: request_id.clone(),
             user_id: api_key.to_string(),
-            state: JobState::Running,
+            state: BentoJobState::RUNNING,
             created_at: Utc::now(),
             last_updated: None,
             retries: 0,
-            params: JobParams::Snark(SnarkParams {
+            proof_type: ProofType::Snark,
+            params: JobParams::Snark {
                 session_id: reqs.session_id.clone(),
                 compression,
-            }),
-            status: JobStatus::Snark(SnarkStatus{
-                status: "RUNNING".to_string(),
+            },
+            status: JobStatus::Snark {
+                status: BentoJobState::RUNNING,
                 output: None,
                 error_msg: None,
-            }),
+            },
         };
 
         self.db
@@ -158,7 +155,7 @@ mod tests {
 
     pub async fn setup_test(
         pool: SqlitePool,
-    ) -> anyhow::Result<(
+    ) -> Result<(
         Arc<HanchoSQLiteDB>,
         Arc<WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
         JobQueue<HanchoSQLiteDB, MockWorker<HanchoSQLiteDB>>,

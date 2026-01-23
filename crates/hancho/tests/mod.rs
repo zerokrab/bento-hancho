@@ -10,8 +10,8 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 mod docker;
-mod utils;
 mod test_simple_job;
+mod utils;
 
 pub const HANCHO_URL: &str = "http://localhost:8000";
 

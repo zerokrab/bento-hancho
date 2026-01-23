@@ -1,3 +1,5 @@
+use crate::db::WorkerId;
+use chrono::{DateTime, Utc};
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
@@ -108,21 +110,26 @@ impl WorkerMetrics {
         self.worker_count.dec();
     }
 
-    pub fn set_jobs_counts(&self, worker_id: String, running: u32, completed: u32, failed: u32) {
-        let running_guage = self.running_jobs_count.get_or_create(&WorkerLabels {
-            worker_id: worker_id.clone(),
-        });
-        running_guage.set(running as i64);
+    pub fn inc_running_jobs(&self, worker_id: WorkerId) {
+        self.running_jobs_count
+            .get_or_create(&WorkerLabels { worker_id })
+            .inc();
+    }
+    pub fn dec_running_jobs(&self, worker_id: WorkerId) {
+        self.running_jobs_count
+            .get_or_create(&WorkerLabels { worker_id })
+            .dec();
+    }
 
-        let completed_guage = self.completed_jobs_count.get_or_create(&WorkerLabels {
-            worker_id: worker_id.clone(),
-        });
-        completed_guage.set(completed as i64);
-
-        let failed_guage = self.failed_jobs_count.get_or_create(&WorkerLabels {
-            worker_id: worker_id.clone(),
-        });
-        failed_guage.set(failed as i64);
+    pub fn inc_completed_jobs(&self, worker_id: WorkerId) {
+        self.completed_jobs_count
+            .get_or_create(&WorkerLabels { worker_id })
+            .inc();
+    }
+    pub fn inc_failed_jobs(&self, worker_id: WorkerId) {
+        self.failed_jobs_count
+            .get_or_create(&WorkerLabels { worker_id })
+            .inc();
     }
 
     pub fn set_expected_cycles(&self, worker_id: &str, expected_cycles: u32) {
@@ -134,7 +141,15 @@ impl WorkerMetrics {
         gauge.set(expected_cycles as i64);
     }
 
-    pub fn set_actual_cycles(&self, worker_id: &str, actual_cycles: u32) {
+    pub fn set_actual_cycles(&self, worker_id: &str, created_at: DateTime<Utc>, total_cycles: u64) {
+        let duration = Utc::now() - created_at;
+
+        let actual_cycles = if duration.num_seconds() == 0 {
+            0
+        } else {
+            total_cycles / duration.num_seconds() as u64
+        };
+
         let gauge = self.actual_cycles_per_second.get_or_create(&WorkerLabels {
             worker_id: worker_id.to_string(),
         });

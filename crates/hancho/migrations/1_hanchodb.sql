@@ -8,11 +8,11 @@ CREATE TABLE workers (
 CREATE TABLE requests (
     id TEXT NOT NULL PRIMARY KEY, -- Main UUID, as seen by external users
     user_id TEXT NOT NULL, -- AKA api_key, it's complicated...
-    job_type TEXT NOT NULL CHECK(job_type IN ('Stark', 'Snark')),
-    state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
+    state TEXT NOT NULL CHECK(state IN ('RUNNING', 'SUCCEEDED', 'FAILED')),
     created_at TEXT NOT NULL,
     last_updated TEXT,
     retries INTEGER NOT NULL,
+    proof_type TEXT NOT NULL CHECK(proof_type IN ('Stark', 'Snark')),
     params TEXT NOT NULL, -- JSON encoded, job type specific parameters
     status TEXT NOT NULL
 );
@@ -21,7 +21,7 @@ CREATE TABLE worker_jobs (
     id TEXT NOT NULL PRIMARY KEY, -- Generated UUID from bento
     worker_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('running', 'done', 'failed')),
+    state TEXT NOT NULL CHECK(state IN ('RUNNING', 'SUCCEEDED', 'FAILED')),
     created_at TEXT NOT NULL,
     expected_by TEXT,
     last_updated TEXT,

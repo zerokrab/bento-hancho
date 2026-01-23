@@ -360,20 +360,29 @@ async fn stark_status(
 
     let status = state.job_queue.get_request_status(&job_id).await?;
 
-    match status {
-        JobStatus::Stark(status) => Ok(Json(SessionStatusRes {
-            status: status.status,
-            receipt_url: status.receipt_url,
-            error_msg: status.error_msg,
-            state: status.state,
-            elapsed_time: status.elapsed_time,
-            stats: status.stats.map(|s| bonsai_sdk::responses::SessionStats {
+    if let JobStatus::Stark {
+        status,
+        receipt_url,
+        error_msg,
+        state,
+        elapsed_time,
+        stats,
+    } = status
+    {
+        Ok(Json(SessionStatusRes {
+            status: status.to_string(),
+            receipt_url,
+            error_msg,
+            state,
+            elapsed_time,
+            stats: stats.map(|s| bonsai_sdk::responses::SessionStats {
                 segments: s.segments,
                 total_cycles: s.total_cycles,
                 cycles: s.cycles,
             }),
-        })),
-        _ => Err(AppError::InternalErr(anyhow!("Job is not a stark job"))),
+        }))
+    } else {
+        Err(AppError::InternalErr(anyhow!("Job is not a stark job")))
     }
 }
 
@@ -498,13 +507,19 @@ async fn blake3_groth16_status(
         .await
         .context("Failed to get job status")?;
 
-    match status {
-        JobStatus::Snark(status) => Ok(Json(SnarkStatusRes {
-            status: status.status,
-            output: status.output,
-            error_msg: status.error_msg,
-        })),
-        _ => Err(AppError::InternalErr(anyhow!("Job is not a snark job"))),
+    if let JobStatus::Snark {
+        status,
+        output,
+        error_msg,
+    } = status
+    {
+        Ok(Json(SnarkStatusRes {
+            status: status.to_string(),
+            output,
+            error_msg,
+        }))
+    } else {
+        Err(AppError::InternalErr(anyhow!("Job is not a snark job")))
     }
 }
 
@@ -523,13 +538,19 @@ async fn groth16_status(
         .await
         .context("Failed to get job status")?;
 
-    match status {
-        JobStatus::Snark(status) => Ok(Json(SnarkStatusRes {
-            status: status.status,
-            output: status.output,
-            error_msg: status.error_msg,
-        })),
-        _ => Err(AppError::InternalErr(anyhow!("Job is not a snark job"))),
+    if let JobStatus::Snark {
+        status,
+        output,
+        error_msg,
+    } = status
+    {
+        Ok(Json(SnarkStatusRes {
+            status: status.to_string(),
+            output,
+            error_msg,
+        }))
+    } else {
+        Err(AppError::InternalErr(anyhow!("Job is not a snark job")))
     }
 }
 

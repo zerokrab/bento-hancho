@@ -29,7 +29,7 @@ pub struct WorkerStats {
 
 impl<W, DB> WorkerRegistry<W, DB>
 where
-    W: WorkerTrait<DB> + Sync + Send + Serialize + 'static,
+    W: WorkerTrait<DB> + Sync + Send + 'static,
     DB: HanchoDB + Sync + Send,
 {
     pub async fn new(
@@ -44,12 +44,12 @@ where
         for cfg in configs {
             let id = cfg.id.clone();
             let worker_metrics = metrics.clone();
-            let mut worker = W::new(&cfg, db.clone(), job_updates.clone(), worker_metrics).await?;
+            let worker = W::new(&cfg, db.clone(), job_updates.clone(), worker_metrics).await?;
 
             worker
-                .refresh_job_state()
+                .start_monitor()
                 .await
-                .context("Failed to refresh job count during worker initialization")?;
+                .context("Failed to start worker monitor during WorkerRegistry initialization")?;
 
             map.write().await.insert(id, worker);
         }
@@ -107,7 +107,7 @@ where
 
         for (id, worker) in map.iter() {
             if !exclusions.contains(&id) {
-                let count = worker.running_jobs().await;
+                let count = worker.running_jobs().await.unwrap_or(u32::MAX);
                 candiates.push((id, count));
             }
         }
@@ -204,7 +204,6 @@ mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
-    use crate::worker_registry::worker::WorkerJobState;
     use crate::worker_registry::worker::mock::MockWorker;
     use anyhow::Result;
     use sqlx::SqlitePool;
@@ -236,33 +235,8 @@ mod tests {
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;
 
-        let worker1_state = WorkerJobState {
-            running: 1,
-            done: 0,
-            failed: 0,
-        };
-
-        let worker2_state = WorkerJobState {
-            running: 0,
-            done: 0,
-            failed: 0,
-        };
-
-        registry
-            .workers
-            .write()
-            .await
-            .get_mut(&worker1.id)
-            .unwrap()
-            .set_job_state(worker1_state);
-
-        registry
-            .workers
-            .write()
-            .await
-            .get_mut(&worker2.id)
-            .unwrap()
-            .set_job_state(worker2_state);
+        init_job_request("request1", &db).await?;
+        init_worker_job(&worker1.id, &String::from("request1"), &db, None).await?;
 
         let res = registry.select_available_worker(vec![]).await?;
         assert_eq!(res, worker2.id);
@@ -272,7 +246,6 @@ mod tests {
             .await?;
         assert_eq!(res, worker1.id);
 
-        init_job_request("request1", &db).await?;
         init_worker_job(&worker1.id, &JobRequestId::from("request1"), &db, None).await?;
         init_worker_job(&worker2.id, &JobRequestId::from("request1"), &db, None).await?;
 

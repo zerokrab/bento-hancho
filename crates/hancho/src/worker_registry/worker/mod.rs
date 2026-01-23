@@ -5,21 +5,19 @@ pub mod mock;
 mod taskdb;
 
 use crate::db::HanchoDB;
-use crate::db::types::{ExecStats, JobParams, JobRequestId, WorkerId};
+use crate::db::types::{BentoJobState, ExecStats, JobParams, JobRequestId, WorkerId};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
+use crate::worker_registry::worker::bento::{BentoAPI, BentoClient};
 use crate::worker_registry::worker::taskdb::{BentoTaskDB, TaskDbPool, WorkerErr};
 use ::taskdb::JobState;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};
-use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
 use tokio::sync::mpsc::Sender;
 
 const TASKDB_POLL_INTERVAL: Duration = Duration::from_secs(10);
@@ -35,10 +33,11 @@ pub trait WorkerTrait<DB: HanchoDB> {
     where
         Self: Sized;
     fn id(&self) -> WorkerId;
-    async fn refresh_job_state(&mut self) -> Result<(), WorkerErr>;
+    // async fn refresh_job_state(&mut self) -> Result<(), WorkerErr>;
     async fn start_monitor(&self) -> Result<(), WorkerErr>;
-    async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr>;
-    async fn running_jobs(&self) -> u32;
+    async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr>; // TODO: Replace with DB query
+    async fn running_jobs(&self) -> Result<u32, WorkerErr>;
+    // async fn running_jobs(&self) -> u32;
 }
 
 #[derive(sqlx::FromRow, Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -49,18 +48,11 @@ pub struct WorkerConfig {
     pub max_cycles: u32,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct WorkerJobState {
-    pub running: u32,
-    pub done: u32,
-    pub failed: u32,
-}
-
 pub struct Worker<DB> {
     pub cfg: WorkerConfig,
-    pub job_state: Arc<RwLock<WorkerJobState>>,
     db: Arc<DB>,
     taskdb_pool: Arc<TaskDbPool>,
+    bento_client: Arc<BentoClient>,
     job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -73,12 +65,8 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         job_updates: Sender<WorkerUpdate>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self> {
-        let pg_pool = PgPool::connect(&cfg.taskdb_url).await.context(format!(
-            "Failed to connect to worker {} taskdb ({})",
-            cfg.id, cfg.taskdb_url
-        ))?;
-
-        let taskdb_pool = TaskDbPool::new(cfg.id.clone(), pg_pool, metrics.clone());
+        let taskdb_pool = TaskDbPool::new(cfg.id.clone(), &cfg.taskdb_url, metrics.clone()).await?;
+        let bento_api = BentoClient::new(&cfg.api_url);
 
         metrics.clone().map(|m| {
             m.inc_worker_count();
@@ -89,11 +77,7 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
             cfg: cfg.clone(),
             db,
             taskdb_pool: Arc::new(taskdb_pool),
-            job_state: Arc::new(RwLock::new(WorkerJobState {
-                running: 0,
-                done: 0,
-                failed: 0,
-            })),
+            bento_client: Arc::new(bento_api),
             job_updates,
             metrics,
         })
@@ -103,23 +87,11 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         self.cfg.id.clone()
     }
 
-    async fn refresh_job_state(&mut self) -> Result<(), WorkerErr> {
-        refresh_job_state_internal(
-            self.job_state.clone(),
-            &self.cfg.id,
-            self.db.clone(),
-            self.taskdb_pool.clone(),
-            self.job_updates.clone(),
-            self.metrics.clone(),
-        )
-        .await
-    }
-
     async fn start_monitor(&self) -> Result<(), WorkerErr> {
-        let job_state = self.job_state.clone();
         let worker_id = self.cfg.id.clone();
         let db = self.db.clone();
         let taskdb_pool = self.taskdb_pool.clone();
+        let bento_client = self.bento_client.clone();
         let job_updates = self.job_updates.clone();
         let metrics = self.metrics.clone();
 
@@ -128,23 +100,23 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
 
             loop {
                 match refresh_job_state_internal(
-                    job_state.clone(),
                     &worker_id,
                     db.clone(),
                     taskdb_pool.clone(),
+                    bento_client.clone(),
                     job_updates.clone(),
                     metrics.clone(),
                 )
                 .await
                 {
-                    Ok(_) => {
-                        tracing::debug!("Worker {} job state refreshed", worker_id);
-                    }
+                    Ok(_) => {}
                     Err(e) => tracing::error!("Failed to refresh worker job state: {}", e),
                 }
                 interval.tick().await;
             }
         });
+
+        tracing::debug!("Started monitor for worker {}", &self.cfg.id);
 
         Ok(())
     }
@@ -154,21 +126,23 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         let request = self.db.get_job_request(&job_id).await?;
 
         let (bento_job_id, expected_by) = match request.params {
-            JobParams::Stark(params) => {
+            JobParams::Stark {
+                image_id,
+                input_id,
+                assumptions,
+                exec_only,
+                exec_cycle_limit,
+            } => {
                 let reqs = ProofReq {
-                    img: params.image_id.clone(),
-                    input: params.input_id.clone(),
-                    assumptions: params.assumptions.0,
-                    execute_only: params.exec_only,
-                    exec_cycle_limit: params.exec_cycle_limit,
+                    img: image_id.clone(),
+                    input: input_id.clone(),
+                    assumptions: assumptions.0,
+                    execute_only: exec_only,
+                    exec_cycle_limit,
                 };
 
-                let expected_by = if !params.exec_only {
-                    match self
-                        .db
-                        .get_exec_stats(&params.image_id, &params.input_id)
-                        .await?
-                    {
+                let expected_by = if !exec_only {
+                    match self.db.get_exec_stats(&image_id, &input_id).await? {
                         Some(stats) => Some(compute_expected_completion(
                             Utc::now(),
                             stats.total_cycles,
@@ -181,24 +155,23 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
                 };
 
                 (
-                    bento::create_stark_job(&self.cfg.api_url, &request.user_id, &reqs).await?,
+                    self.bento_client
+                        .create_stark_job(&request.user_id, &reqs)
+                        .await?,
                     expected_by,
                 )
             }
 
-            JobParams::Snark(params) => {
-                let reqs = SnarkReq {
-                    session_id: params.session_id,
-                };
+            JobParams::Snark {
+                session_id,
+                compression,
+            } => {
+                let reqs = SnarkReq { session_id };
 
                 (
-                    bento::create_snark_job(
-                        &self.cfg.api_url,
-                        &request.user_id,
-                        params.compression,
-                        &reqs,
-                    )
-                    .await?,
+                    self.bento_client
+                        .create_snark_job(&request.user_id, compression, &reqs)
+                        .await?,
                     None,
                 )
             }
@@ -211,16 +184,27 @@ impl<DB: HanchoDB + Send + Sync + 'static> WorkerTrait<DB> for Worker<DB> {
         Ok(())
     }
 
-    async fn running_jobs(&self) -> u32 {
-        self.job_state.read().await.running
+    async fn running_jobs(&self) -> Result<u32, WorkerErr> {
+        let res = self.db.count_running_worker_jobs(&self.cfg.id).await;
+
+        match res {
+            Ok(count) => Ok(count),
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to get worker {} running job count from DB",
+                    self.cfg.id
+                );
+                Err(e.into())
+            }
+        }
     }
 }
 
-async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
-    job_state: Arc<RwLock<WorkerJobState>>,
+async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB, B: BentoAPI>(
     worker_id: &WorkerId,
     db: Arc<DB>,
     taskdb_pool: Arc<T>,
+    bento_api: Arc<B>,
     job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 ) -> Result<(), WorkerErr> {
@@ -234,91 +218,89 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
 
         match state {
             Ok(JobState::Running) => {
-                if let Some(expected_by) = job.expected_by {
-                    if expected_by <= Utc::now() {
-                        tracing::debug!(
-                            "Job {} on worker {} should have completed by {}, marking failed",
-                            job.id,
-                            job.worker_id,
-                            expected_by
-                        );
-                        db.update_worker_job_state(&job.id, JobState::Failed)
-                            .await?;
-                        job_updates
-                            .send(WorkerUpdate::JobFailed(job.request_id.clone()))
-                            .await?;
-                    } else {
-                        tracing::debug!(
-                            "Job {} on worker {} is still running, expected to complete at {}",
-                            job.id,
-                            job.worker_id,
-                            expected_by
-                        );
-                    }
-                } else {
-                    tracing::warn!(
-                        "Job {} on worker {} has no expected completion time",
+                if job.is_overdue() {
+                    tracing::debug!(
+                        "Job {} on worker {} should have completed by {}, marking failed",
                         job.id,
-                        job.worker_id
+                        job.worker_id,
+                        job.expected_by.unwrap_or(DateTime::<Utc>::MIN_UTC)
                     );
+                    db.update_worker_job_state(&job.id, BentoJobState::FAILED)
+                        .await?;
+                    job_updates
+                        .send(WorkerUpdate::JobTimeout(job.request_id.clone()))
+                        .await?;
                 }
             }
             Ok(JobState::Done) => {
-                if job.state == JobState::Running {
-                    tracing::debug!(
-                        "Job {} on worker {} completed, marking done",
-                        job.id,
-                        job.worker_id
-                    );
-                    let exec_stats = taskdb_pool.get_exec_stats(&job.id).await?;
-                    let request = db.get_job_request(&job.request_id).await?;
+                tracing::debug!(
+                    "Job {} (request {}) on worker {} completed, marking done",
+                    job.id,
+                    job.request_id,
+                    job.worker_id
+                );
 
-                    match request.params {
-                        JobParams::Stark(params) => {
-                            db.insert_exec_stats(&ExecStats {
-                                image_id: params.image_id,
-                                input_id: params.input_id,
-                                cycle_count: exec_stats.user_cycles as i32,
-                                segments: exec_stats.segments as i32,
-                                total_cycles: exec_stats.total_cycles as i32,
-                            })
-                            .await?;
-                        }
-                        JobParams::Snark(_) => { /* Do nothing */ }
-                    }
+                let exec_stats = taskdb_pool.get_exec_stats(&job.id).await?;
+                let request = db.get_job_request(&job.request_id).await?;
 
-                    db.update_worker_job_state(&job.id, JobState::Done).await?;
-                    job_updates
-                        .send(WorkerUpdate::JobDone(job.request_id.clone()))
-                        .await?;
+                if let JobParams::Stark {
+                    image_id, input_id, ..
+                } = request.params
+                {
+                    db.insert_exec_stats(&ExecStats {
+                        image_id,
+                        input_id,
+                        cycle_count: exec_stats.user_cycles as i32,
+                        segments: exec_stats.segments as i32,
+                        total_cycles: exec_stats.total_cycles as i32,
+                    })
+                    .await?;
+                };
 
-                    let duration = Utc::now() - job.created_at;
+                let status_update = bento_api
+                    .get_job_status(&job.id, request.proof_type)
+                    .await?;
 
-                    let actual_cycles = if duration.num_seconds() == 0 {
-                        0
-                    } else {
-                        exec_stats.total_cycles / duration.num_seconds() as u64
-                    };
+                db.update_worker_job_state(&job.id, BentoJobState::SUCCEEDED)
+                    .await?;
 
-                    metrics
-                        .clone()
-                        .map(|m| m.set_actual_cycles(&worker_id, actual_cycles as u32));
-                }
+                job_updates
+                    .send(WorkerUpdate::JobSucceeded(
+                        job.request_id.clone(),
+                        status_update,
+                    ))
+                    .await?;
+
+                metrics.clone().map(|m| {
+                    m.set_actual_cycles(&worker_id, job.created_at, exec_stats.total_cycles)
+                });
             }
             Ok(JobState::Failed) => {
+                let request = db.get_job_request(&job.request_id).await?;
+
+                let status_update = bento_api
+                    .get_job_status(&job.id, request.proof_type)
+                    .await?;
+
                 tracing::debug!(
                     "Job {} on worker {} failed, marking failed",
                     job.id,
                     job.worker_id
                 );
-                db.update_worker_job_state(&job.id, JobState::Failed)
+
+                db.update_worker_job_state(&job.id, BentoJobState::FAILED)
                     .await?;
+
                 job_updates
-                    .send(WorkerUpdate::JobFailed(job.request_id.clone()))
+                    .send(WorkerUpdate::JobFailed(
+                        job.request_id.clone(),
+                        status_update,
+                    ))
                     .await?;
             }
             Err(WorkerErr::TaskDbConnectionFailed) => {
                 tracing::error!("Worker {} taskdb connection failed", worker_id);
+
                 job_updates
                     .send(WorkerUpdate::WorkerOffline(worker_id.clone()))
                     .await?;
@@ -331,23 +313,7 @@ async fn refresh_job_state_internal<DB: HanchoDB, T: BentoTaskDB>(
         }
     }
 
-    let res = taskdb_pool.get_job_counts().await?;
-    let mut job_state = job_state.write().await;
-    job_state.running = res.running;
-    job_state.done = res.done;
-    job_state.failed = res.done;
-
-    if let Some(metrics) = &metrics {
-        metrics.set_jobs_counts(worker_id.clone(), res.running, res.done, res.failed);
-    }
-
-    tracing::debug!(
-        "Worker {} job state refreshed (running={}, completed={}, failed={})",
-        worker_id,
-        res.running,
-        res.done,
-        res.failed
-    );
+    tracing::debug!("Refreshed job state for worker {}", worker_id,);
 
     Ok(())
 }
@@ -364,9 +330,12 @@ fn compute_expected_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::HanchoSQLiteDB;
+    use crate::db::{HanchoSQLiteDB, JobStatus};
+    use crate::db::types::BentoJobState;
     use crate::test_helpers::{init_job_request, init_logger, init_worker_job};
+    use crate::worker_registry::worker::bento::mock::MockBentoApi;
     use crate::worker_registry::worker::mock::{MockTaskDbPool, MockWorker};
+    use bonsai_sdk::responses::{SessionStatusRes, SnarkStatusRes};
     use sqlx::SqlitePool;
     use tokio::sync::mpsc::Receiver;
 
@@ -392,21 +361,21 @@ mod tests {
         Arc<HanchoSQLiteDB>,
         Sender<WorkerUpdate>,
         Receiver<WorkerUpdate>,
-        Arc<RwLock<WorkerJobState>>,
         MockWorker<HanchoSQLiteDB>,
         MockTaskDbPool,
+        MockBentoApi,
     )> {
         init_logger();
 
         let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
-        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
+        let (tx, rx) = tokio::sync::mpsc::channel(10);
 
         let worker = init_worker_db(db.clone(), tx.clone()).await?;
 
-        let job_state = Arc::new(RwLock::new(WorkerJobState::default()));
         let taskdb_pool = MockTaskDbPool::new();
+        let bento_api = MockBentoApi::new();
 
-        Ok((db, tx, rx, job_state, worker, taskdb_pool))
+        Ok((db, tx, rx, worker, taskdb_pool, bento_api))
     }
 
     #[test]
@@ -458,58 +427,101 @@ mod tests {
 
     #[sqlx::test]
     async fn refresh_job_state_done(pool: SqlitePool) -> Result<()> {
-        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, worker, mut taskdb_pool, mut bento_api) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
 
         taskdb_pool.set_next_job_state(Ok(JobState::Done));
         taskdb_pool.set_next_exec_stats(10, 1000);
+        let status_update = SessionStatusRes {
+            status: "SUCCEEDED".to_string(),
+            receipt_url: None,
+            error_msg: None,
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        };
+        bento_api.set_next_stark_job_status(status_update);
 
         refresh_job_state_internal(
-            job_state,
             &worker.id(),
             db.clone(),
             Arc::new(taskdb_pool),
+            Arc::new(bento_api),
             tx.clone(),
             None,
         )
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, WorkerUpdate::JobDone(request.id.clone()));
+        assert_eq!(
+            update,
+            WorkerUpdate::JobSucceeded(
+                request.id.clone(),
+                JobStatus::Stark {
+                    status: BentoJobState::SUCCEEDED,
+                    receipt_url: None,
+                    error_msg: None,
+                    state: None,
+                    elapsed_time: None,
+                    stats: None,
+                }
+            )
+        );
 
         Ok(())
     }
 
     #[sqlx::test]
     async fn refresh_job_state_failed(pool: SqlitePool) -> Result<()> {
-        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, worker, mut taskdb_pool, mut bento_api) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(&worker.id(), &request.id, db.as_ref(), None).await?;
 
         taskdb_pool.set_next_job_state(Ok(JobState::Failed));
+        bento_api.set_next_stark_job_status(SessionStatusRes {
+            status: "FAILED".to_string(),
+            receipt_url: None,
+            error_msg: None,
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        });
 
         refresh_job_state_internal(
-            job_state,
             &worker.id(),
             db.clone(),
             Arc::new(taskdb_pool),
+            Arc::new(bento_api),
             tx.clone(),
             None,
         )
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, WorkerUpdate::JobFailed(request.id.clone()));
+        assert_eq!(
+            update,
+            WorkerUpdate::JobFailed(
+                request.id.clone(),
+                JobStatus::Stark {
+                    status: BentoJobState::FAILED,
+                    receipt_url: None,
+                    error_msg: None,
+                    state: None,
+                    elapsed_time: None,
+                    stats: None,
+                }
+            )
+        );
 
         Ok(())
     }
 
     #[sqlx::test]
     async fn refresh_job_state_timeout(pool: SqlitePool) -> Result<()> {
-        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, worker, mut taskdb_pool, mut bento_client) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(
@@ -522,26 +534,34 @@ mod tests {
 
         taskdb_pool.set_next_job_state(Ok(JobState::Running));
         taskdb_pool.set_next_exec_stats(10, 1000);
+        bento_client.set_next_stark_job_status(SessionStatusRes {
+            status: "FAILED".to_string(),
+            receipt_url: None,
+            error_msg: None,
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        });
 
         refresh_job_state_internal(
-            job_state,
             &worker.id(),
             db.clone(),
             Arc::new(taskdb_pool),
+            Arc::new(bento_client),
             tx.clone(),
             None,
         )
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, WorkerUpdate::JobFailed(request.id.clone()));
+        assert_eq!(update, WorkerUpdate::JobTimeout(request.id.clone()));
 
         Ok(())
     }
 
     #[sqlx::test]
     async fn refresh_job_state_connection_failed(pool: SqlitePool) -> Result<()> {
-        let (db, tx, mut rx, job_state, worker, mut taskdb_pool) = init_test(pool).await?;
+        let (db, tx, mut rx, worker, mut taskdb_pool, bento_api) = init_test(pool).await?;
 
         let request = init_job_request("request1", db.as_ref()).await?;
         init_worker_job(
@@ -555,10 +575,10 @@ mod tests {
         taskdb_pool.set_next_job_state(Err(WorkerErr::TaskDbConnectionFailed));
 
         let err = refresh_job_state_internal(
-            job_state,
             &worker.id(),
             db.clone(),
             Arc::new(taskdb_pool),
+            Arc::new(bento_api),
             tx.clone(),
             None,
         )

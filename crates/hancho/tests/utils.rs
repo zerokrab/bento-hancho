@@ -1,4 +1,4 @@
-use anyhow::{Context, anyhow, Result};
+use anyhow::{Context, Result, anyhow};
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{SessionStatusRes, SnarkStatusRes};
 use hancho::api::client::HanchoClient;
@@ -30,18 +30,20 @@ pub async fn wait_for_stark_job_completion(
 ) -> Result<SessionStatusRes> {
     let session = SessionId::new(request.clone());
 
-    let res: Result<SessionStatusRes> = tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
-        loop {
-            let status = session.status(client).await?;
+    let res: Result<SessionStatusRes> =
+        tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
+            loop {
+                let status = session.status(client).await?;
 
-            match status.status.as_str() {
-                "RUNNING" => {}
-                _ => return Ok(status),
+                match status.status.as_str() {
+                    "RUNNING" => {}
+                    _ => return Ok(status),
+                }
+                tracing::info!("Waiting for job to change state...");
+                sleep(Duration::from_secs(1)).await;
             }
-            tracing::info!("Waiting for job to change state...");
-            sleep(Duration::from_secs(1)).await;
-        }
-    }).await?;
+        })
+        .await?;
 
     Ok(res?)
 }
@@ -52,18 +54,20 @@ pub async fn wait_for_snark_job_completion(
 ) -> Result<SnarkStatusRes> {
     let snark_id = SnarkId::new(request.clone());
 
-    let res: Result<SnarkStatusRes> = tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
-        loop {
-            let status = snark_id.status(client).await?;
+    let res: Result<SnarkStatusRes> =
+        tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
+            loop {
+                let status = snark_id.status(client).await?;
 
-            match status.status.as_str() {
-                "RUNNING" => {}
-                _ => return Ok(status),
+                match status.status.as_str() {
+                    "RUNNING" => {}
+                    _ => return Ok(status),
+                }
+                tracing::info!("Waiting for job to change state...");
+                sleep(Duration::from_secs(1)).await;
             }
-            tracing::info!("Waiting for job to change state...");
-            sleep(Duration::from_secs(1)).await;
-        }
-    }).await?;
+        })
+        .await?;
 
     Ok(res?)
 }

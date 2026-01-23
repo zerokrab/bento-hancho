@@ -1,24 +1,43 @@
 use bonsai_sdk::responses::{SessionStatusRes, SnarkStatusRes};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{Column, Row};
-use sqlx::sqlite::SqliteRow;
+use sqlx::Row;
+use sqlx::encode::IsNull;
+use sqlx::error::BoxDynError;
+use sqlx::sqlite::{SqliteArgumentValue, SqliteRow, SqliteTypeInfo, SqliteValueRef};
 use sqlx::types::Json;
-use taskdb::JobState;
+use std::str::FromStr;
 use workflow_common::CompressType;
 
 pub type JobRequestId = String;
 pub type BentoUuid = String;
 pub type WorkerId = String;
 
+#[derive(PartialEq, Debug)]
+pub enum ProofType {
+    Stark,
+    Snark,
+}
+
+impl std::fmt::Display for ProofType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProofType::Stark => write!(f, "Stark"),
+            ProofType::Snark => write!(f, "Snark"),
+        }
+    }
+}
+
+/// Inbound request for a proof.
 #[derive(sqlx::FromRow, PartialEq, Debug)]
 pub struct JobRequest {
     pub id: JobRequestId,
     pub user_id: String,
-    pub state: JobState,
+    pub state: BentoJobState,
     pub created_at: DateTime<Utc>,
     pub last_updated: Option<DateTime<Utc>>,
     pub retries: u32,
+    pub proof_type: ProofType,
     pub params: JobParams,
     pub status: JobStatus,
 }
@@ -27,9 +46,15 @@ impl JobRequest {
     pub fn from_row(row: &SqliteRow) -> Self {
         let raw_job_params: String = row.get("params");
         let raw_job_status: String = row.get("status");
-        
+
         let job_params: JobParams = serde_json::from_str(&raw_job_params).unwrap();
         let job_status: JobStatus = serde_json::from_str(&raw_job_status).unwrap();
+
+        let proof_type = match row.get("proof_type") {
+            "Stark" => ProofType::Stark,
+            "Snark" => ProofType::Snark,
+            _ => unreachable!(),
+        };
 
         JobRequest {
             id: row.get("id"),
@@ -38,6 +63,7 @@ impl JobRequest {
             created_at: row.get("created_at"),
             last_updated: row.get("last_updated"),
             retries: row.get("retries"),
+            proof_type,
             params: job_params,
             status: job_status,
         }
@@ -46,23 +72,17 @@ impl JobRequest {
 
 #[derive(PartialEq, Debug, Serialize, Deserialize)]
 pub enum JobParams {
-    Stark(StarkParams),
-    Snark(SnarkParams),
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
-pub struct StarkParams {
-    pub image_id: String,
-    pub input_id: String,
-    pub assumptions: Json<Vec<String>>,
-    pub exec_only: bool,
-    pub exec_cycle_limit: Option<u64>,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
-pub struct SnarkParams {
-    pub session_id: String,
-    pub compression: CompressType,
+    Stark {
+        image_id: String,
+        input_id: String,
+        assumptions: Json<Vec<String>>,
+        exec_only: bool,
+        exec_cycle_limit: Option<u64>,
+    },
+    Snark {
+        session_id: String,
+        compression: CompressType,
+    },
 }
 
 #[derive(sqlx::FromRow, Debug, PartialEq)]
@@ -79,32 +99,114 @@ pub struct WorkerJobEntry {
     pub id: BentoUuid,
     pub worker_id: WorkerId,
     pub request_id: JobRequestId,
-    pub state: JobState,
+    pub state: BentoJobState,
     pub created_at: DateTime<Utc>,
     pub expected_by: Option<DateTime<Utc>>,
     pub last_updated: Option<String>,
 }
 
+impl WorkerJobEntry {
+    pub fn is_overdue(&self) -> bool {
+        self.expected_by
+            .map(|exp| exp <= Utc::now())
+            .unwrap_or_else(|| {
+                tracing::warn!(
+                    "Job {} on worker {} has no expected completion time",
+                    self.id,
+                    self.worker_id
+                );
+                false
+            })
+    }
+}
+
+#[derive(Deserialize, Serialize, Debug, PartialEq)]
+pub enum BentoJobState {
+    RUNNING,
+    SUCCEEDED,
+    FAILED,
+}
+
+impl From<String> for BentoJobState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "RUNNING" => Self::RUNNING,
+            "SUCCEEDED" => Self::SUCCEEDED,
+            "FAILED" => Self::FAILED,
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl FromStr for BentoJobState {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "RUNNING" => Ok(Self::RUNNING),
+            "SUCCEEDED" => Ok(Self::SUCCEEDED),
+            "FAILED" => Ok(Self::FAILED),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl std::fmt::Display for BentoJobState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BentoJobState::RUNNING => write!(f, "RUNNING"),
+            BentoJobState::SUCCEEDED => write!(f, "SUCCEEDED"),
+            BentoJobState::FAILED => write!(f, "FAILED"),
+        }
+    }
+}
+
+impl sqlx::Type<sqlx::Sqlite> for BentoJobState {
+    fn type_info() -> SqliteTypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for BentoJobState {
+    fn encode_by_ref(
+        &self,
+        args: &mut Vec<SqliteArgumentValue<'q>>,
+    ) -> Result<IsNull, BoxDynError> {
+        args.push(SqliteArgumentValue::Text(std::borrow::Cow::Owned(
+            self.to_string(),
+        )));
+        Ok(IsNull::No)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for BentoJobState {
+    fn decode(value: SqliteValueRef<'r>) -> Result<Self, BoxDynError> {
+        let s = <String as sqlx::Decode<sqlx::Sqlite>>::decode(value)?;
+        s.parse().map_err(Into::into)
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 pub enum JobStatus {
-    Stark(StarkStatus),
-    Snark(SnarkStatus),
+    Stark {
+        status: BentoJobState,
+        receipt_url: Option<String>,
+        error_msg: Option<String>,
+        state: Option<String>,
+        elapsed_time: Option<f64>,
+        stats: Option<SessionStats>,
+    },
+    Snark {
+        status: BentoJobState,
+        output: Option<String>,
+        error_msg: Option<String>,
+    },
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
-pub struct StarkStatus {
-    pub status: String,
-    pub receipt_url: Option<String>,
-    pub error_msg: Option<String>,
-    pub state: Option<String>,
-    pub elapsed_time: Option<f64>,
-    pub stats: Option<SessionStats>,
-}
-
-impl From<SessionStatusRes> for StarkStatus {
+impl From<SessionStatusRes> for JobStatus {
     fn from(value: SessionStatusRes) -> Self {
-        StarkStatus {
-            status: value.status,
+        Self::Stark {
+            status: BentoJobState::from(value.status),
             receipt_url: value.receipt_url,
             error_msg: value.error_msg,
             state: value.state,
@@ -114,17 +216,10 @@ impl From<SessionStatusRes> for StarkStatus {
     }
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq, Default)]
-pub struct SnarkStatus {
-    pub status: String,
-    pub output: Option<String>,
-    pub error_msg: Option<String>,
-}
-
-impl From<SnarkStatusRes> for SnarkStatus {
+impl From<SnarkStatusRes> for JobStatus {
     fn from(value: SnarkStatusRes) -> Self {
-        Self {
-            status: value.status,
+        Self::Snark {
+            status: BentoJobState::from(value.status),
             output: value.output,
             error_msg: value.error_msg,
         }

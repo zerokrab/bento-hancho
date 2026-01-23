@@ -1,14 +1,12 @@
 use crate::db::HanchoDB;
 use crate::db::types::{
-    BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, StarkParams, StarkStatus, WorkerId,
+    BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
 use crate::worker_registry::WorkerRegistry;
 use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 use std::sync::Once;
-use taskdb::JobState;
 use uuid::Uuid;
 
 static INIT: Once = Once::new();
@@ -25,7 +23,7 @@ pub fn init_logger() {
 pub async fn init_worker<W, DB>(id: &str, register: &WorkerRegistry<W, DB>) -> Result<WorkerConfig>
 where
     DB: HanchoDB + Send + Sync,
-    W: WorkerTrait<DB> + Send + Sync + Serialize + 'static,
+    W: WorkerTrait<DB> + Send + Sync + 'static,
 {
     let config = WorkerConfig {
         id: id.to_string(),
@@ -46,25 +44,26 @@ where
     let request = JobRequest {
         id: id.to_string(),
         user_id: "".to_string(),
-        state: JobState::Running,
+        state: BentoJobState::RUNNING,
         created_at: Default::default(),
         last_updated: None,
         retries: 0,
-        params: JobParams::Stark(StarkParams {
+        proof_type: ProofType::Stark,
+        params: JobParams::Stark {
             image_id: "".to_string(),
             input_id: "".to_string(),
             assumptions: Default::default(),
             exec_only: false,
             exec_cycle_limit: None,
-        }),
-        status: JobStatus::Stark(StarkStatus {
-            status: "RUNNING".to_string(),
+        },
+        status: JobStatus::Stark {
+            status: BentoJobState::RUNNING,
             receipt_url: None,
             error_msg: None,
             state: None,
             elapsed_time: None,
             stats: None,
-        }),
+        },
     };
 
     db.insert_job_request(&request).await?;

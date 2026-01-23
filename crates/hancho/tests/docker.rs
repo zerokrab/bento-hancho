@@ -10,11 +10,7 @@ pub struct DockerComposeInstance {
 }
 
 impl DockerComposeInstance {
-    pub fn new(
-        project_name: &str,
-        compose_file: &str,
-        env_vars: Vec<(String, String)>,
-    ) -> Self {
+    pub fn new(project_name: &str, compose_file: &str, env_vars: Vec<(String, String)>) -> Self {
         Self {
             project_name: project_name.to_string(),
             compose_file: compose_file.to_string(),
@@ -34,7 +30,8 @@ impl DockerComposeInstance {
             ])
             .args(args)
             .envs(self.env_vars.clone())
-            .status().await?;
+            .status()
+            .await?;
 
         match status.success() {
             true => {
@@ -48,10 +45,16 @@ impl DockerComposeInstance {
     pub fn wait(&self, container_name: &str) {
         tracing::info!("Waiting for docker container {} to exit", container_name);
         let _ = std::process::Command::new("docker")
-            .args(&["compose","-f",
+            .args(&[
+                "compose",
+                "-f",
                 &self.compose_file,
                 "-p",
-                &self.project_name, "wait", container_name]).output();
+                &self.project_name,
+                "wait",
+                container_name,
+            ])
+            .output();
     }
 
     pub fn print_logs(&self, container_name: &str) -> Result<()> {
@@ -133,7 +136,7 @@ impl DockerComposeInstance {
 
 pub struct WorkerDockerCompose {
     instance: DockerComposeInstance,
-    print_logs: bool
+    print_logs: bool,
 }
 
 impl WorkerDockerCompose {
@@ -143,7 +146,7 @@ impl WorkerDockerCompose {
         rest_api_port: u32,
         valkey_port: u32,
         gpu_id: u32,
-        print_logs: bool
+        print_logs: bool,
     ) -> Self {
         let env_vars = vec![
             ("WORKER_NAME".to_string(), name.to_string()),
@@ -155,12 +158,16 @@ impl WorkerDockerCompose {
 
         let instance = DockerComposeInstance::new(name, WORKER_COMPOSE_FILE, env_vars);
 
-        Self { instance, print_logs }
+        Self {
+            instance,
+            print_logs,
+        }
     }
 
     pub async fn up(&self) -> Result<()> {
         self.instance
-            .up(&["--renew-anon-volumes", "--wait", "--force-recreate"]).await?;
+            .up(&["--renew-anon-volumes", "--wait", "--force-recreate"])
+            .await?;
 
         self.instance.ps()
     }
@@ -174,7 +181,6 @@ impl WorkerDockerCompose {
 
 impl Drop for WorkerDockerCompose {
     fn drop(&mut self) {
-
         if self.print_logs {
             self.instance.print_logs(&"rest_api").unwrap();
         }
@@ -189,21 +195,23 @@ pub struct ManagerDockerCompose {
 
 impl ManagerDockerCompose {
     pub fn new(print_logs: bool) -> Self {
-        let instance = DockerComposeInstance::new(
-            "hancho-test-manager",
-            MANAGER_COMPOSE_FILE,
-            Vec::new(),
-        );
-        Self { instance, print_logs }
+        let instance =
+            DockerComposeInstance::new("hancho-test-manager", MANAGER_COMPOSE_FILE, Vec::new());
+        Self {
+            instance,
+            print_logs,
+        }
     }
 
     pub async fn up(&self) -> Result<()> {
-        self.instance.up(&[
-            "--renew-anon-volumes",
-            "--wait",
-            "--force-recreate",
-            "--build",
-        ]).await
+        self.instance
+            .up(&[
+                "--renew-anon-volumes",
+                "--wait",
+                "--force-recreate",
+                "--build",
+            ])
+            .await
     }
 
     pub async fn down(&self) -> Result<()> {
@@ -227,7 +235,7 @@ pub async fn setup_docker_worker(id: u32, print_logs: bool) -> Result<WorkerDock
         8080 + id,
         6370 + id,
         id - 1,
-        print_logs
+        print_logs,
     );
     worker.up().await?;
     Ok(worker)

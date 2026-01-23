@@ -5,4 +5,4 @@ pub mod metrics;
 pub mod worker_registry;
 
 #[cfg(test)]
-mod test_helpers;
+pub mod test_helpers;

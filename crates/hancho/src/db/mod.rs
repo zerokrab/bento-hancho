@@ -18,7 +18,7 @@ pub struct HanchoSQLiteDB {
 }
 
 #[async_trait]
-pub trait HanchoDB {
+pub trait HanchoDB: Send + Sync + 'static {
     async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr>;
 
     async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr>;

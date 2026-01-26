@@ -1,11 +1,11 @@
 mod worker_updates;
 
-use crate::db::HanchoDB;
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
+use crate::db::{HanchoDB, HanchoSQLiteDB};
 pub(crate) use crate::job_queue::worker_updates::WorkerUpdate;
 use crate::job_queue::worker_updates::handle_worker_update;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::WorkerTrait;
+use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
@@ -17,20 +17,19 @@ use workflow_common::CompressType;
 
 const MAX_RETRIES: usize = 3;
 
-pub struct JobQueue<DB: HanchoDB, W: WorkerTrait<DB>> {
-    db: Arc<DB>,
-    worker_registry: Arc<WorkerRegistry<W, DB>>,
+pub struct JobQueue<B: BentoAPI> {
+    db: Arc<HanchoSQLiteDB>,
+    worker_registry: Arc<WorkerRegistry<B>>,
     job_updates: Option<Receiver<WorkerUpdate>>,
 }
 
-impl<DB, W> JobQueue<DB, W>
+impl<B> JobQueue<B>
 where
-    DB: HanchoDB + Send + Sync + 'static,
-    W: WorkerTrait<DB> + Send + Sync + 'static,
+    B: BentoAPI,
 {
     pub fn new(
-        db: Arc<DB>,
-        worker_registry: Arc<WorkerRegistry<W, DB>>,
+        db: Arc<HanchoSQLiteDB>,
+        worker_registry: Arc<WorkerRegistry<B>>,
         job_updates: Receiver<WorkerUpdate>,
     ) -> Self {
         Self {
@@ -133,7 +132,7 @@ where
 
         spawn(async move {
             while let Some(update) = updates.recv().await {
-                handle_worker_update(&update, db.as_ref(), worker_registry.as_ref()).await;
+                handle_worker_update(&update, db.clone(), worker_registry.clone()).await;
             }
         });
 
@@ -148,7 +147,7 @@ mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
     use crate::test_helpers::{init_logger, init_worker};
-    use crate::worker_registry::worker::mock::MockWorker;
+    use crate::worker_registry::worker::api::bento_api_mock::MockBentoClient;
     use anyhow::Result;
     use sqlx::SqlitePool;
     use tokio::sync::mpsc::Sender;
@@ -157,15 +156,15 @@ mod tests {
         pool: SqlitePool,
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
-        Arc<WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB>>,
-        JobQueue<HanchoSQLiteDB, MockWorker<HanchoSQLiteDB>>,
+        Arc<WorkerRegistry<MockBentoClient>>,
+        JobQueue<MockBentoClient>,
         Sender<WorkerUpdate>,
     )> {
         init_logger();
 
         let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
         let (sender, receiver) = tokio::sync::mpsc::channel(100);
-        let registry: Arc<WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB>> =
+        let registry: Arc<WorkerRegistry<MockBentoClient>> =
             Arc::new(WorkerRegistry::new(db.clone(), sender.clone(), None).await?);
         let queue = JobQueue::new(db.clone(), registry.clone(), receiver);
 

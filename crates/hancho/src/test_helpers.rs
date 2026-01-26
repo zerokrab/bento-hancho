@@ -1,12 +1,13 @@
-use crate::db::HanchoDB;
 use crate::db::types::{
     BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
+use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
+use crate::worker_registry::worker::WorkerConfig;
+use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 use uuid::Uuid;
 
 static INIT: Once = Once::new();
@@ -20,10 +21,9 @@ pub fn init_logger() {
             .ok();
     });
 }
-pub async fn init_worker<W, DB>(id: &str, register: &WorkerRegistry<W, DB>) -> Result<WorkerConfig>
+pub async fn init_worker<B>(id: &str, register: &WorkerRegistry<B>) -> Result<WorkerConfig>
 where
-    DB: HanchoDB + Send + Sync,
-    W: WorkerTrait<DB> + Send + Sync + 'static,
+    B: BentoAPI,
 {
     let config = WorkerConfig {
         id: id.to_string(),
@@ -37,10 +37,7 @@ where
     Ok(config)
 }
 
-pub async fn init_job_request<DB>(id: &str, db: &DB) -> Result<JobRequest>
-where
-    DB: HanchoDB + Send + Sync + 'static,
-{
+pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {
     let request = JobRequest {
         id: id.to_string(),
         user_id: "".to_string(),
@@ -71,15 +68,12 @@ where
     Ok(request)
 }
 
-pub async fn init_worker_job<DB>(
+pub async fn init_worker_job(
     worker_id: &WorkerId,
     request_id: &JobRequestId,
-    db: &DB,
+    db: Arc<HanchoSQLiteDB>,
     expected_by: Option<DateTime<Utc>>,
-) -> Result<BentoUuid>
-where
-    DB: HanchoDB + Send + Sync + 'static,
-{
+) -> Result<BentoUuid> {
     let job_id = Uuid::new_v4().to_string();
     db.insert_worker_job(worker_id, &job_id, request_id, expected_by)
         .await?;

@@ -1,8 +1,9 @@
 use crate::db::types::{BentoJobState, JobRequestId, WorkerId};
-use crate::db::{HanchoDB, JobStatus};
+use crate::db::{HanchoDB, HanchoSQLiteDB, JobStatus};
 use crate::job_queue::MAX_RETRIES;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::WorkerTrait;
+use crate::worker_registry::worker::api::BentoAPI;
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq)]
 pub enum WorkerUpdate {
@@ -12,13 +13,12 @@ pub enum WorkerUpdate {
     WorkerOffline(WorkerId),
 }
 
-pub async fn handle_worker_update<DB, W>(
+pub async fn handle_worker_update<B>(
     update: &WorkerUpdate,
-    db: &DB,
-    worker_registry: &WorkerRegistry<W, DB>,
+    db: Arc<HanchoSQLiteDB>,
+    worker_registry: Arc<WorkerRegistry<B>>,
 ) where
-    DB: HanchoDB + Send + Sync,
-    W: WorkerTrait<DB> + Send + Sync + 'static,
+    B: BentoAPI,
 {
     match update {
         WorkerUpdate::JobSucceeded(request_id, status) => {
@@ -138,10 +138,10 @@ mod tests {
     use sqlx::SqlitePool;
 
     #[sqlx::test]
-    async fn monitor_handle_done(pool: SqlitePool) -> anyhow::Result<()> {
+    async fn monitor_handle_done(pool: SqlitePool) -> Result<()> {
         let (db, worker_registry, _, _) = setup_test(pool).await?;
 
-        let request = init_job_request("request1", db.as_ref()).await?;
+        let request = init_job_request("request1", db.clone()).await?;
 
         handle_worker_update(
             &WorkerUpdate::JobSucceeded(
@@ -152,8 +152,8 @@ mod tests {
                     error_msg: None,
                 },
             ),
-            db.as_ref(),
-            worker_registry.as_ref(),
+            db.clone(),
+            worker_registry.clone(),
         )
         .await;
 
@@ -164,12 +164,12 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn monitor_handle_failed_with_retries(pool: SqlitePool) -> anyhow::Result<()> {
+    async fn monitor_handle_failed_with_retries(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
 
         init_worker("worker1", &registry).await?;
 
-        let request = init_job_request("request1", db.as_ref()).await?;
+        let request = init_job_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
@@ -185,8 +185,8 @@ mod tests {
 
         handle_worker_update(
             &WorkerUpdate::JobFailed(request.id.clone(), status),
-            db.as_ref(),
-            registry.as_ref(),
+            db.clone(),
+            registry.clone(),
         )
         .await;
 
@@ -200,17 +200,17 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn monitor_handle_failed_no_more_retries(pool: SqlitePool) -> anyhow::Result<()> {
+    async fn monitor_handle_failed_no_more_retries(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
 
         let worker = init_worker("worker1", &registry).await?;
-        let request = init_job_request("request1", db.as_ref()).await?;
+        let request = init_job_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
 
         for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, &*db, None).await?;
+            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
         }
 
         let status = JobStatus::Stark {
@@ -224,8 +224,8 @@ mod tests {
 
         handle_worker_update(
             &WorkerUpdate::JobFailed(request.id.clone(), status),
-            db.as_ref(),
-            registry.as_ref(),
+            db.clone(),
+            registry.clone(),
         )
         .await;
 
@@ -245,16 +245,16 @@ mod tests {
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;
 
-        let request1 = init_job_request("request1", db.as_ref()).await?;
-        let request2 = init_job_request("request2", db.as_ref()).await?;
+        let request1 = init_job_request("request1", db.clone()).await?;
+        let request2 = init_job_request("request2", db.clone()).await?;
 
-        init_worker_job(&worker1.id, &request1.id, &*db, None).await?;
-        init_worker_job(&worker1.id, &request2.id, &*db, None).await?;
+        init_worker_job(&worker1.id, &request1.id, db.clone(), None).await?;
+        init_worker_job(&worker1.id, &request2.id, db.clone(), None).await?;
 
         handle_worker_update(
             &WorkerUpdate::WorkerOffline(worker1.id.clone()),
-            db.as_ref(),
-            registry.as_ref(),
+            db.clone(),
+            registry.clone(),
         )
         .await;
 
@@ -268,18 +268,18 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn monitor_handle_worker_offline_one_worker(pool: SqlitePool) -> anyhow::Result<()> {
+    async fn monitor_handle_worker_offline_one_worker(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
 
         let worker = init_worker("worker1", &registry).await?;
 
-        let request = init_job_request("request1", db.as_ref()).await?;
-        init_worker_job(&worker.id, &request.id, &*db, None).await?;
+        let request = init_job_request("request1", db.clone()).await?;
+        init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
 
         handle_worker_update(
             &WorkerUpdate::WorkerOffline(worker.id.clone()),
-            db.as_ref(),
-            registry.as_ref(),
+            db.clone(),
+            registry.clone(),
         )
         .await;
 
@@ -295,18 +295,18 @@ mod tests {
 
         let worker = init_worker("worker1", &registry).await?;
 
-        let request = init_job_request("request1", db.as_ref()).await?;
+        let request = init_job_request("request1", db.clone()).await?;
 
         for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, &*db, None).await?;
-            init_worker_job(&worker.id, &request.id, &*db, None).await?;
-            init_worker_job(&worker.id, &request.id, &*db, None).await?;
+            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
         }
 
         handle_worker_update(
             &WorkerUpdate::JobTimeout(request.id.clone()),
-            db.as_ref(),
-            registry.as_ref(),
+            db.clone(),
+            registry.clone(),
         )
         .await;
 

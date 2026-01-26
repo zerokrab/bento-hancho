@@ -138,6 +138,16 @@ impl From<String> for BentoJobState {
     }
 }
 
+impl From<taskdb::JobState> for BentoJobState {
+    fn from(value: taskdb::JobState) -> Self {
+        match value {
+            taskdb::JobState::Running => BentoJobState::RUNNING,
+            taskdb::JobState::Failed => BentoJobState::FAILED,
+            taskdb::JobState::Done => BentoJobState::SUCCEEDED,
+        }
+    }
+}
+
 impl FromStr for BentoJobState {
     type Err = String;
 

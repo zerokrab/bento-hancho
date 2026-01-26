@@ -1,9 +1,10 @@
-use crate::db::HanchoDB;
 use crate::db::types::{JobRequestId, WorkerId};
+use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::WorkerUpdate;
 use crate::metrics::worker::WorkerMetrics;
+use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
-use crate::worker_registry::worker::{WorkerConfig, WorkerTrait};
+use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -14,9 +15,10 @@ use tokio::sync::mpsc::Sender;
 pub mod worker;
 
 type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
-pub struct WorkerRegistry<W: WorkerTrait<DB>, DB: HanchoDB> {
-    db: Arc<DB>,
-    workers: WorkerMap<W>,
+
+pub struct WorkerRegistry<B: BentoAPI> {
+    db: Arc<HanchoSQLiteDB>,
+    workers: WorkerMap<Worker<B>>,
     job_updates: Sender<WorkerUpdate>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -27,13 +29,12 @@ pub struct WorkerStats {
     pub running_jobs: Vec<JobRequestId>,
 }
 
-impl<W, DB> WorkerRegistry<W, DB>
+impl<B> WorkerRegistry<B>
 where
-    W: WorkerTrait<DB> + Sync + Send + 'static,
-    DB: HanchoDB + Sync + Send,
+    B: BentoAPI,
 {
     pub async fn new(
-        db: Arc<DB>,
+        db: Arc<HanchoSQLiteDB>,
         job_updates: Sender<WorkerUpdate>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, anyhow::Error> {
@@ -44,7 +45,7 @@ where
         for cfg in configs {
             let id = cfg.id.clone();
             let worker_metrics = metrics.clone();
-            let worker = W::new(&cfg, db.clone(), job_updates.clone(), worker_metrics).await?;
+            let worker = Worker::new(&cfg, db.clone(), job_updates.clone(), worker_metrics).await?;
 
             worker
                 .start_monitor()
@@ -63,7 +64,8 @@ where
     }
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
         let worker_metrics = self.metrics.clone();
-        let worker: W = W::new(
+
+        let worker = Worker::new(
             config,
             self.db.clone(),
             self.job_updates.clone(),
@@ -204,7 +206,7 @@ mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
-    use crate::worker_registry::worker::mock::MockWorker;
+    use crate::worker_registry::worker::api::bento_api_mock::MockBentoClient;
     use anyhow::Result;
     use sqlx::SqlitePool;
     use tokio::sync::mpsc;
@@ -213,8 +215,8 @@ mod tests {
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool).await?;
         let (sender, _) = mpsc::channel(100);
-        let registry: WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerRegistry::new(Arc::new(db.clone()), sender, None).await?;
+        let registry: WorkerRegistry<MockBentoClient> =
+            WorkerRegistry::<MockBentoClient>::new(Arc::new(db.clone()), sender, None).await?;
 
         let worker = init_worker("worker1", &registry).await?;
 
@@ -227,16 +229,16 @@ mod tests {
 
     #[sqlx::test]
     async fn select_worker(pool: SqlitePool) -> Result<()> {
-        let db = HanchoSQLiteDB::from(&pool).await?;
+        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
         let (sender, _) = mpsc::channel(100);
-        let registry: WorkerRegistry<MockWorker<HanchoSQLiteDB>, HanchoSQLiteDB> =
-            WorkerRegistry::new(Arc::new(db.clone()), sender, None).await?;
+        let registry: WorkerRegistry<MockBentoClient> =
+            WorkerRegistry::new(db.clone(), sender, None).await?;
 
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;
 
-        init_job_request("request1", &db).await?;
-        init_worker_job(&worker1.id, &String::from("request1"), &db, None).await?;
+        init_job_request("request1", db.clone()).await?;
+        init_worker_job(&worker1.id, &String::from("request1"), db.clone(), None).await?;
 
         let res = registry.select_available_worker(vec![]).await?;
         assert_eq!(res, worker2.id);
@@ -246,8 +248,20 @@ mod tests {
             .await?;
         assert_eq!(res, worker1.id);
 
-        init_worker_job(&worker1.id, &JobRequestId::from("request1"), &db, None).await?;
-        init_worker_job(&worker2.id, &JobRequestId::from("request1"), &db, None).await?;
+        init_worker_job(
+            &worker1.id,
+            &JobRequestId::from("request1"),
+            db.clone(),
+            None,
+        )
+        .await?;
+        init_worker_job(
+            &worker2.id,
+            &JobRequestId::from("request1"),
+            db.clone(),
+            None,
+        )
+        .await?;
 
         let res = registry
             .select_available_worker(vec![worker1.id.clone(), worker2.id.clone()])

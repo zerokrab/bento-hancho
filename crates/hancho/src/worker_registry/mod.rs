@@ -145,7 +145,7 @@ where
         let mut candiates = vec![];
 
         for (id, worker) in map.iter() {
-            if !exclusions.contains(&id) {
+            if !exclusions.contains(id) {
                 let count = worker.running_jobs().await.unwrap_or(u32::MAX);
                 candiates.push((id, count));
             }
@@ -196,7 +196,7 @@ where
     }
 
     pub async fn allocate_job(&self, job_id: &JobRequestId) -> Result<()> {
-        let prev_jobs = self.db.get_worker_jobs_by_request_id(&job_id).await?;
+        let prev_jobs = self.db.get_worker_jobs_by_request_id(job_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();
 
@@ -250,7 +250,7 @@ mod tests {
 
     #[sqlx::test]
     async fn register_worker(pool: SqlitePool) -> Result<()> {
-        let db = HanchoSQLiteDB::from(&pool).await?;
+        let db = HanchoSQLiteDB::from(&pool)?;
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
             WorkerRegistry::<MockBentoClient>::new(Arc::new(db.clone()), sender, None).await?;
@@ -266,7 +266,7 @@ mod tests {
 
     #[sqlx::test]
     async fn select_worker(pool: SqlitePool) -> Result<()> {
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
+        let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
             WorkerRegistry::new(db.clone(), sender, None).await?;

@@ -25,7 +25,7 @@ pub async fn handle_worker_update(
                 request_id,
                 status
             );
-            db.update_job_request_state_and_status(&request_id, status)
+            db.update_job_request_state_and_status(request_id, status)
                 .await
                 .expect("Failed to update job state");
         }
@@ -34,13 +34,13 @@ pub async fn handle_worker_update(
                 "Handling JobFailed worker update (request_id={})",
                 request_id
             );
-            let jobs = db.get_worker_jobs_by_request_id(&request_id).await;
+            let jobs = db.get_worker_jobs_by_request_id(request_id).await;
             match jobs {
                 Ok(jobs) => {
                     if jobs.len() >= MAX_RETRIES {
                         tracing::error!("Max retries reached for job {}", request_id);
 
-                        db.update_job_request_state_and_status(&request_id, status)
+                        db.update_job_request_state_and_status(request_id, status)
                             .await
                             .expect("Failed to update job state");
                     } else {
@@ -74,10 +74,10 @@ pub async fn handle_worker_update(
                 Err(e) => tracing::error!("Failed to deregister worker {}: {}", worker_id, e),
             }
 
-            match db.get_running_worker_jobs(&worker_id).await {
+            match db.get_running_worker_jobs(worker_id).await {
                 Ok(jobs) => {
                     for job in jobs {
-                        db.update_worker_job_state(&job.id, BentoJobState::FAILED)
+                        db.update_worker_job_state(&job.id, BentoJobState::Failed)
                             .await
                             .expect("Failed to update job state");
 
@@ -109,7 +109,7 @@ pub async fn handle_worker_update(
                     if jobs.len() >= MAX_RETRIES {
                         tracing::error!("Max retries reached for job {}", request_id);
 
-                        db.update_job_request_state(&request_id, BentoJobState::FAILED)
+                        db.update_job_request_state(request_id, BentoJobState::Failed)
                             .await
                             .expect("Failed to update job state");
                     } else {
@@ -155,7 +155,7 @@ mod tests {
             &JobQueueMessage::JobSucceeded(
                 request.id.clone(),
                 JobStatus::Snark {
-                    status: BentoJobState::SUCCEEDED,
+                    status: BentoJobState::Succeeded,
                     output: None,
                     error_msg: None,
                 },
@@ -168,7 +168,7 @@ mod tests {
         assert!(rx.is_empty());
 
         let res = db.get_job_request(&request.id).await?;
-        assert_eq!(res.state, BentoJobState::SUCCEEDED);
+        assert_eq!(res.state, BentoJobState::Succeeded);
 
         Ok(())
     }
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(jobs.len(), 0);
 
         let status = JobStatus::Stark {
-            status: BentoJobState::FAILED,
+            status: BentoJobState::Failed,
             receipt_url: None,
             error_msg: None,
             state: None,
@@ -206,7 +206,7 @@ mod tests {
         assert!(rx.is_empty());
 
         let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, BentoJobState::RUNNING);
+        assert_eq!(request.state, BentoJobState::Running);
 
         Ok(())
     }
@@ -227,7 +227,7 @@ mod tests {
         }
 
         let status = JobStatus::Stark {
-            status: BentoJobState::FAILED,
+            status: BentoJobState::Failed,
             receipt_url: None,
             error_msg: None,
             state: None,
@@ -245,7 +245,7 @@ mod tests {
         assert!(rx.is_empty());
 
         let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, BentoJobState::FAILED);
+        assert_eq!(request.state, BentoJobState::Failed);
 
         Ok(())
     }
@@ -256,7 +256,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(10);
 
         let worker1 = init_worker("worker1", &registry).await?;
-        let worker2 = init_worker("worker2", &registry).await?;
+        let _ = init_worker("worker2", &registry).await?;
 
         let request1 = init_job_request("request1", db.clone()).await?;
         let request2 = init_job_request("request2", db.clone()).await?;
@@ -314,7 +314,7 @@ mod tests {
         assert!(rx.is_empty());
 
         let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, BentoJobState::RUNNING);
+        assert_eq!(request.state, BentoJobState::Running);
 
         Ok(())
     }
@@ -342,7 +342,7 @@ mod tests {
         assert!(rx.is_empty());
 
         let request = db.get_job_request(&request.id).await?;
-        assert_eq!(request.state, BentoJobState::FAILED);
+        assert_eq!(request.state, BentoJobState::Failed);
 
         Ok(())
     }

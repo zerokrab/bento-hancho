@@ -1,4 +1,4 @@
-pub(crate) mod api;
+pub mod api;
 pub mod errors;
 
 use crate::db::types::{BentoJobState, ExecStats, JobParams, JobRequestId, WorkerId};
@@ -64,10 +64,10 @@ where
         let bento_api =
             Arc::new(B::new(&cfg.id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
 
-        metrics.clone().map(|m| {
-            m.inc_worker_count();
-            m.set_expected_cycles(&cfg.id, cfg.max_cycles);
-        });
+        if let Some(metrics) = &metrics {
+            metrics.inc_worker_count();
+            metrics.set_expected_cycles(&cfg.id, cfg.max_cycles);
+        }
 
         Ok(Self {
             cfg: cfg.clone(),
@@ -116,7 +116,7 @@ where
 
     async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr> {
         tracing::debug!("Worker {} starting job for request {}", self.cfg.id, job_id);
-        let request = self.db.get_job_request(&job_id).await?;
+        let request = self.db.get_job_request(job_id).await?;
 
         let (bento_job_id, expected_by) = match request.params {
             JobParams::Stark {
@@ -201,7 +201,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
     metrics: Option<Arc<WorkerMetrics>>,
 ) -> Result<(), WorkerErr> {
     let running_jobs = db
-        .get_running_worker_jobs(&worker_id)
+        .get_running_worker_jobs(worker_id)
         .await
         .context("Querying worker running jobs failed")?;
 
@@ -209,7 +209,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
         let state = bento_api.get_taskdb_job_state(&job.id).await;
 
         match state {
-            Ok(BentoJobState::RUNNING) => {
+            Ok(BentoJobState::Running) => {
                 if job.is_overdue() {
                     tracing::debug!(
                         "Job {} on worker {} should have completed by {}, marking failed",
@@ -217,14 +217,14 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                         job.worker_id,
                         job.expected_by.unwrap_or(DateTime::<Utc>::MIN_UTC)
                     );
-                    db.update_worker_job_state(&job.id, BentoJobState::FAILED)
+                    db.update_worker_job_state(&job.id, BentoJobState::Failed)
                         .await?;
                     job_updates
                         .send(JobQueueMessage::JobTimeout(job.request_id.clone()))
                         .await?;
                 }
             }
-            Ok(BentoJobState::SUCCEEDED) => {
+            Ok(BentoJobState::Succeeded) => {
                 tracing::debug!(
                     "Job {} (request {}) on worker {} completed, marking done",
                     job.id,
@@ -253,7 +253,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     .get_job_status(&job.id, request.proof_type)
                     .await?;
 
-                db.update_worker_job_state(&job.id, BentoJobState::SUCCEEDED)
+                db.update_worker_job_state(&job.id, BentoJobState::Succeeded)
                     .await?;
 
                 job_updates
@@ -263,11 +263,11 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     ))
                     .await?;
 
-                metrics.clone().map(|m| {
-                    m.set_actual_cycles(&worker_id, job.created_at, exec_stats.total_cycles)
-                });
+                if let Some(metrics) = &metrics {
+                    metrics.set_actual_cycles(worker_id, job.created_at, exec_stats.total_cycles)
+                }
             }
-            Ok(BentoJobState::FAILED) => {
+            Ok(BentoJobState::Failed) => {
                 let request = db.get_job_request(&job.request_id).await?;
 
                 let status_update = bento_api
@@ -280,7 +280,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     job.worker_id
                 );
 
-                db.update_worker_job_state(&job.id, BentoJobState::FAILED)
+                db.update_worker_job_state(&job.id, BentoJobState::Failed)
                     .await?;
 
                 job_updates
@@ -359,7 +359,7 @@ mod tests {
     )> {
         init_logger();
 
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
+        let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (tx, rx) = tokio::sync::mpsc::channel(10);
         let worker = init_worker_db(db.clone(), tx.clone()).await?;
 
@@ -422,7 +422,7 @@ mod tests {
 
         let bento_api = worker.bento_api.clone();
 
-        bento_api.set_next_job_state(Ok(BentoJobState::SUCCEEDED));
+        bento_api.set_next_job_state(Ok(BentoJobState::Succeeded));
         bento_api.set_next_exec_stats(10, 1000);
         let status_update = SessionStatusRes {
             status: "SUCCEEDED".to_string(),
@@ -449,7 +449,7 @@ mod tests {
             JobQueueMessage::JobSucceeded(
                 request.id.clone(),
                 JobStatus::Stark {
-                    status: BentoJobState::SUCCEEDED,
+                    status: BentoJobState::Succeeded,
                     receipt_url: None,
                     error_msg: None,
                     state: None,
@@ -471,7 +471,7 @@ mod tests {
 
         let bento_api = worker.bento_api.clone();
 
-        bento_api.set_next_job_state(Ok(BentoJobState::FAILED));
+        bento_api.set_next_job_state(Ok(BentoJobState::Failed));
         bento_api.set_next_stark_job_status(SessionStatusRes {
             status: "FAILED".to_string(),
             receipt_url: None,
@@ -496,7 +496,7 @@ mod tests {
             JobQueueMessage::JobFailed(
                 request.id.clone(),
                 JobStatus::Stark {
-                    status: BentoJobState::FAILED,
+                    status: BentoJobState::Failed,
                     receipt_url: None,
                     error_msg: None,
                     state: None,
@@ -523,7 +523,7 @@ mod tests {
         .await?;
 
         let bento_api = worker.bento_api.clone();
-        bento_api.set_next_job_state(Ok(BentoJobState::RUNNING));
+        bento_api.set_next_job_state(Ok(BentoJobState::Running));
         bento_api.set_next_exec_stats(10, 1000);
         bento_api.set_next_stark_job_status(SessionStatusRes {
             status: "FAILED".to_string(),

@@ -45,6 +45,9 @@ async fn main() -> Result<()> {
 
     let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
 
+    job_queue.clone().start_monitor(queue_rx).await;
+    worker_registry.clone().start_monitor(registry_rx).await;
+
     api::run(
         &args.api_args,
         job_queue.clone(),
@@ -52,9 +55,6 @@ async fn main() -> Result<()> {
         metrics.clone(),
     )
     .await?;
-
-    job_queue.start_monitor(queue_rx).await;
-    worker_registry.start_monitor(registry_rx).await;
 
     tracing::info!("Hancho is shutting down....");
 

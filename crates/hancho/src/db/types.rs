@@ -122,17 +122,17 @@ impl WorkerJobEntry {
 
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 pub enum BentoJobState {
-    RUNNING,
-    SUCCEEDED,
-    FAILED,
+    Running,
+    Succeeded,
+    Failed,
 }
 
 impl From<String> for BentoJobState {
     fn from(value: String) -> Self {
         match value.as_str() {
-            "RUNNING" => Self::RUNNING,
-            "SUCCEEDED" => Self::SUCCEEDED,
-            "FAILED" => Self::FAILED,
+            "RUNNING" => Self::Running,
+            "SUCCEEDED" => Self::Succeeded,
+            "FAILED" => Self::Failed,
             _ => unreachable!(),
         }
     }
@@ -141,9 +141,9 @@ impl From<String> for BentoJobState {
 impl From<taskdb::JobState> for BentoJobState {
     fn from(value: taskdb::JobState) -> Self {
         match value {
-            taskdb::JobState::Running => BentoJobState::RUNNING,
-            taskdb::JobState::Failed => BentoJobState::FAILED,
-            taskdb::JobState::Done => BentoJobState::SUCCEEDED,
+            taskdb::JobState::Running => BentoJobState::Running,
+            taskdb::JobState::Failed => BentoJobState::Failed,
+            taskdb::JobState::Done => BentoJobState::Succeeded,
         }
     }
 }
@@ -153,9 +153,9 @@ impl FromStr for BentoJobState {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "RUNNING" => Ok(Self::RUNNING),
-            "SUCCEEDED" => Ok(Self::SUCCEEDED),
-            "FAILED" => Ok(Self::FAILED),
+            "RUNNING" => Ok(Self::Running),
+            "SUCCEEDED" => Ok(Self::Succeeded),
+            "FAILED" => Ok(Self::Failed),
             _ => unreachable!(),
         }
     }
@@ -164,9 +164,9 @@ impl FromStr for BentoJobState {
 impl std::fmt::Display for BentoJobState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BentoJobState::RUNNING => write!(f, "RUNNING"),
-            BentoJobState::SUCCEEDED => write!(f, "SUCCEEDED"),
-            BentoJobState::FAILED => write!(f, "FAILED"),
+            BentoJobState::Running => write!(f, "RUNNING"),
+            BentoJobState::Succeeded => write!(f, "SUCCEEDED"),
+            BentoJobState::Failed => write!(f, "FAILED"),
         }
     }
 }
@@ -221,7 +221,7 @@ impl From<SessionStatusRes> for JobStatus {
             error_msg: value.error_msg,
             state: value.state,
             elapsed_time: value.elapsed_time,
-            stats: value.stats.map(|s| SessionStats::from(s)),
+            stats: value.stats.map(SessionStats::from),
         }
     }
 }

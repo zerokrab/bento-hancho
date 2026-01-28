@@ -31,7 +31,7 @@ impl JobQueue {
         let request = JobRequest {
             id: request_id.to_string(),
             user_id: api_key.to_string(),
-            state: BentoJobState::RUNNING,
+            state: BentoJobState::Running,
             created_at: Utc::now(),
             last_updated: None,
             retries: 0,
@@ -44,7 +44,7 @@ impl JobQueue {
                 exec_cycle_limit: reqs.exec_cycle_limit,
             },
             status: JobStatus::Stark {
-                status: BentoJobState::RUNNING,
+                status: BentoJobState::Running,
                 receipt_url: None,
                 error_msg: None,
                 state: None,
@@ -77,7 +77,7 @@ impl JobQueue {
         let request = JobRequest {
             id: request_id.clone(),
             user_id: api_key.to_string(),
-            state: BentoJobState::RUNNING,
+            state: BentoJobState::Running,
             created_at: Utc::now(),
             last_updated: None,
             retries: 0,
@@ -87,7 +87,7 @@ impl JobQueue {
                 compression,
             },
             status: JobStatus::Snark {
-                status: BentoJobState::RUNNING,
+                status: BentoJobState::Running,
                 output: None,
                 error_msg: None,
             },
@@ -147,7 +147,7 @@ mod tests {
     )> {
         init_logger();
 
-        let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
+        let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
 
         let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
         let (queue_tx, _) = tokio::sync::mpsc::channel(100);

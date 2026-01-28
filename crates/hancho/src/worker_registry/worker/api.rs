@@ -138,8 +138,7 @@ impl BentoAPI for BentoClient {
             .connect(taskdb_url)
             .await
             .context(format!(
-                "Failed to connect to worker {} taskdb ({})",
-                worker_id, taskdb_url
+                "Failed to connect to worker {worker_id} taskdb ({taskdb_url})",
             ))?;
         Ok(Self {
             worker_id: worker_id.to_string(),
@@ -233,7 +232,7 @@ impl BentoAPI for BentoClient {
         BentoClient::taskdb_with_retry(|| async move {
             let res: Result<JobState, sqlx::Error> = sqlx_execute_with_metrics(
                 sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
-                    .bind(&job_id)
+                    .bind(job_id)
                     .bind(DEFAULT_TASKDB_USER_ID)
                     .fetch_one(&self.pool),
                 self.metrics.clone(),
@@ -241,10 +240,10 @@ impl BentoAPI for BentoClient {
             )
             .await;
 
-            return match res {
+            match res {
                 Ok(state) => Ok(state.into()),
                 Err(e) => Err(WorkerErr::TaskDbSqlxError(e)),
-            };
+            }
         })
         .await
     }

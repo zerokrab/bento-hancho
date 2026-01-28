@@ -43,7 +43,7 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
     let request = JobRequest {
         id: id.to_string(),
         user_id: "".to_string(),
-        state: BentoJobState::RUNNING,
+        state: BentoJobState::Running,
         created_at: Default::default(),
         last_updated: None,
         retries: 0,
@@ -56,7 +56,7 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
             exec_cycle_limit: None,
         },
         status: JobStatus::Stark {
-            status: BentoJobState::RUNNING,
+            status: BentoJobState::Running,
             receipt_url: None,
             error_msg: None,
             state: None,

@@ -45,7 +45,7 @@ pub async fn wait_for_stark_job_completion(
         })
         .await?;
 
-    Ok(res?)
+    res
 }
 
 pub async fn wait_for_snark_job_completion(
@@ -69,7 +69,7 @@ pub async fn wait_for_snark_job_completion(
         })
         .await?;
 
-    Ok(res?)
+    res
 }
 
 pub async fn create_stark_job(bonsai_client: &Client) -> Result<SessionId> {
@@ -79,10 +79,10 @@ pub async fn create_stark_job(bonsai_client: &Client) -> Result<SessionId> {
         "tests/sample-job/32aae2218d9de591ac26a2620c0bcd23dd045d8c001589e008e3b8670ef7fded.input";
 
     tracing::debug!("Loading image from {image_path:?}");
-    let elf = std::fs::read(&image_path)
+    let elf = std::fs::read(image_path)
         .with_context(|| format!("Failed to load image file: {image_path:?}"))?;
     tracing::debug!("Loading image from {input_path:?}");
-    let input = std::fs::read(&input_path)
+    let input = std::fs::read(input_path)
         .with_context(|| format!("Failed to load input file: {input_path:?}"))?;
 
     // Compute the image_id, then upload the ELF with the image_id as its key.

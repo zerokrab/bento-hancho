@@ -20,7 +20,7 @@ impl DockerComposeInstance {
 
     pub async fn up(&self, args: &[&str]) -> Result<()> {
         let status = tokio::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -45,7 +45,7 @@ impl DockerComposeInstance {
     pub fn wait(&self, container_name: &str) {
         tracing::info!("Waiting for docker container {} to exit", container_name);
         let _ = std::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -59,7 +59,7 @@ impl DockerComposeInstance {
 
     pub fn print_logs(&self, container_name: &str) -> Result<()> {
         let out = std::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -83,7 +83,7 @@ impl DockerComposeInstance {
 
     pub fn ps(&self) -> Result<()> {
         let out = std::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -96,14 +96,14 @@ impl DockerComposeInstance {
         println!("\n*****************************************************");
         println!("Running `docker compose ps` for {}:", self.project_name);
         println!("*****************************************************");
-        print!("{}\n", String::from_utf8_lossy(&out.stdout));
+        println!("{}", String::from_utf8_lossy(&out.stdout));
 
         Ok(())
     }
 
     pub fn down(&self) -> Result<()> {
         std::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -119,7 +119,7 @@ impl DockerComposeInstance {
 
     pub fn kill_container(&self, container_name: &str) -> Result<()> {
         std::process::Command::new("docker")
-            .args(&[
+            .args([
                 "compose",
                 "-f",
                 &self.compose_file,
@@ -182,7 +182,7 @@ impl WorkerDockerCompose {
 impl Drop for WorkerDockerCompose {
     fn drop(&mut self) {
         if self.print_logs {
-            self.instance.print_logs(&"rest_api").unwrap();
+            self.instance.print_logs("rest_api").unwrap();
         }
         let _ = self.instance.down();
     }
@@ -222,7 +222,7 @@ impl ManagerDockerCompose {
 impl Drop for ManagerDockerCompose {
     fn drop(&mut self) {
         if self.print_logs {
-            self.instance.print_logs(&"hancho").unwrap();
+            self.instance.print_logs("hancho").unwrap();
         }
         let _ = self.instance.down();
     }

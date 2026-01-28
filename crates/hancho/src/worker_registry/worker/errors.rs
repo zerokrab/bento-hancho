@@ -1,5 +1,5 @@
 use crate::db::errors::HanchoDbErr;
-use crate::job_queue::WorkerUpdate;
+use crate::job_queue::JobQueueMessage;
 use thiserror::Error;
 use tokio::sync::mpsc::error::SendError;
 
@@ -8,7 +8,7 @@ pub enum WorkerErr {
     #[error("Internal database error: {0}")]
     HanchoDbError(HanchoDbErr),
     #[error("Failed to send job update: {0}")]
-    ChannelSendFailed(SendError<WorkerUpdate>),
+    ChannelSendFailed(SendError<JobQueueMessage>),
     #[error("Failed to connect to worker rest api")]
     BentoApiConnectionFailed,
     #[error("Request to bento api failed: {0}")]
@@ -39,8 +39,8 @@ impl From<HanchoDbErr> for WorkerErr {
     }
 }
 
-impl From<SendError<WorkerUpdate>> for WorkerErr {
-    fn from(e: SendError<WorkerUpdate>) -> Self {
+impl From<SendError<JobQueueMessage>> for WorkerErr {
+    fn from(e: SendError<JobQueueMessage>) -> Self {
         WorkerErr::ChannelSendFailed(e)
     }
 }

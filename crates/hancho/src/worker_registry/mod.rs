@@ -1,6 +1,6 @@
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-use crate::job_queue::WorkerUpdate;
+use crate::job_queue::JobQueueMessage;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
@@ -9,8 +9,9 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::spawn;
 use tokio::sync::RwLock;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Receiver, Sender};
 
 pub mod worker;
 
@@ -19,7 +20,7 @@ type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
 pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
     workers: WorkerMap<Worker<B>>,
-    job_updates: Sender<WorkerUpdate>,
+    queue_tx: Sender<JobQueueMessage>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
@@ -29,13 +30,19 @@ pub struct WorkerStats {
     pub running_jobs: Vec<JobRequestId>,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum WorkerRegistryMsg {
+    RunJob(JobRequestId),
+    DeregisterWorker(WorkerId),
+}
+
 impl<B> WorkerRegistry<B>
 where
     B: BentoAPI,
 {
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
-        job_updates: Sender<WorkerUpdate>,
+        queue_tx: Sender<JobQueueMessage>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
@@ -45,7 +52,7 @@ where
         for cfg in configs {
             let id = cfg.id.clone();
             let worker_metrics = metrics.clone();
-            let worker = Worker::new(&cfg, db.clone(), job_updates.clone(), worker_metrics).await?;
+            let worker = Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?;
 
             worker
                 .start_monitor()
@@ -58,17 +65,47 @@ where
         Ok(Self {
             db,
             workers: map,
-            job_updates,
+            queue_tx,
             metrics,
         })
     }
+
+    pub async fn start_monitor(self: Arc<Self>, mut registry_rx: Receiver<WorkerRegistryMsg>) {
+        spawn(async move {
+            while let Some(update) = registry_rx.recv().await {
+                match update {
+                    WorkerRegistryMsg::DeregisterWorker(worker_id) => {
+                        match self.deregister_worker(&worker_id).await {
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::error!("Failed to deregister worker {}: {}", worker_id, e);
+                            }
+                        }
+                    }
+                    WorkerRegistryMsg::RunJob(request_id) => {
+                        match self.allocate_job(&request_id).await {
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::error!(
+                                    "Failed to handle RunJob message for request {}: {}",
+                                    request_id,
+                                    e
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
         let worker_metrics = self.metrics.clone();
 
         let worker = Worker::new(
             config,
             self.db.clone(),
-            self.job_updates.clone(),
+            self.queue_tx.clone(),
             worker_metrics,
         )
         .await?;
@@ -90,7 +127,7 @@ where
         Ok(())
     }
 
-    pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
+    async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
         self.workers.write().await.remove(worker_id);
         self.db.remove_worker(worker_id).await?;
 

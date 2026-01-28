@@ -3,7 +3,7 @@ pub mod errors;
 
 use crate::db::types::{BentoJobState, ExecStats, JobParams, JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-use crate::job_queue::WorkerUpdate;
+use crate::job_queue::JobQueueMessage;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
@@ -23,7 +23,7 @@ pub trait WorkerTrait<B: BentoAPI>: Send + Sync + 'static {
     async fn new(
         cfg: &WorkerConfig,
         db: Arc<HanchoSQLiteDB>,
-        job_updates: Sender<WorkerUpdate>,
+        job_updates: Sender<JobQueueMessage>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self>
     where
@@ -46,7 +46,7 @@ pub struct Worker<B> {
     pub cfg: WorkerConfig,
     db: Arc<HanchoSQLiteDB>,
     bento_api: Arc<B>,
-    job_updates: Sender<WorkerUpdate>,
+    job_updates: Sender<JobQueueMessage>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
@@ -58,7 +58,7 @@ where
     async fn new(
         cfg: &WorkerConfig,
         db: Arc<HanchoSQLiteDB>,
-        job_updates: Sender<WorkerUpdate>,
+        job_updates: Sender<JobQueueMessage>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self> {
         let bento_api =
@@ -197,7 +197,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
     worker_id: &WorkerId,
     db: Arc<HanchoSQLiteDB>,
     bento_api: Arc<B>,
-    job_updates: Sender<WorkerUpdate>,
+    job_updates: Sender<JobQueueMessage>,
     metrics: Option<Arc<WorkerMetrics>>,
 ) -> Result<(), WorkerErr> {
     let running_jobs = db
@@ -220,7 +220,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     db.update_worker_job_state(&job.id, BentoJobState::FAILED)
                         .await?;
                     job_updates
-                        .send(WorkerUpdate::JobTimeout(job.request_id.clone()))
+                        .send(JobQueueMessage::JobTimeout(job.request_id.clone()))
                         .await?;
                 }
             }
@@ -257,7 +257,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     .await?;
 
                 job_updates
-                    .send(WorkerUpdate::JobSucceeded(
+                    .send(JobQueueMessage::JobSucceeded(
                         job.request_id.clone(),
                         status_update,
                     ))
@@ -284,7 +284,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                     .await?;
 
                 job_updates
-                    .send(WorkerUpdate::JobFailed(
+                    .send(JobQueueMessage::JobFailed(
                         job.request_id.clone(),
                         status_update,
                     ))
@@ -294,7 +294,7 @@ async fn refresh_job_state_internal<B: BentoAPI>(
                 tracing::error!("Worker {} taskdb connection failed", worker_id);
 
                 job_updates
-                    .send(WorkerUpdate::WorkerOffline(worker_id.clone()))
+                    .send(JobQueueMessage::WorkerOffline(worker_id.clone()))
                     .await?;
 
                 return Err(WorkerErr::TaskDbConnectionFailed);
@@ -332,7 +332,7 @@ mod tests {
 
     async fn init_worker_db<B>(
         db: Arc<HanchoSQLiteDB>,
-        tx: Sender<WorkerUpdate>,
+        tx: Sender<JobQueueMessage>,
     ) -> Result<Worker<B>>
     where
         B: BentoAPI,
@@ -353,8 +353,8 @@ mod tests {
         pool: SqlitePool,
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
-        Sender<WorkerUpdate>,
-        Receiver<WorkerUpdate>,
+        Sender<JobQueueMessage>,
+        Receiver<JobQueueMessage>,
         Worker<MockBentoClient>,
     )> {
         init_logger();
@@ -446,7 +446,7 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(
             update,
-            WorkerUpdate::JobSucceeded(
+            JobQueueMessage::JobSucceeded(
                 request.id.clone(),
                 JobStatus::Stark {
                     status: BentoJobState::SUCCEEDED,
@@ -493,7 +493,7 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(
             update,
-            WorkerUpdate::JobFailed(
+            JobQueueMessage::JobFailed(
                 request.id.clone(),
                 JobStatus::Stark {
                     status: BentoJobState::FAILED,
@@ -544,7 +544,7 @@ mod tests {
         .await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, WorkerUpdate::JobTimeout(request.id.clone()));
+        assert_eq!(update, JobQueueMessage::JobTimeout(request.id.clone()));
 
         Ok(())
     }
@@ -582,7 +582,7 @@ mod tests {
 
         let update = rx.recv().await.unwrap();
 
-        assert_eq!(update, WorkerUpdate::WorkerOffline(worker.id()));
+        assert_eq!(update, JobQueueMessage::WorkerOffline(worker.id()));
 
         Ok(())
     }

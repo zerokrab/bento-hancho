@@ -8,6 +8,8 @@ use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::sync::{Arc, Once};
+use std::time::Duration;
+use tokio::sync::mpsc::Receiver;
 use uuid::Uuid;
 
 static INIT: Once = Once::new();
@@ -79,4 +81,12 @@ pub async fn init_worker_job(
         .await?;
 
     Ok(job_id)
+}
+
+pub async fn wait_for_channel<T>(c: &mut Receiver<T>) -> Result<Option<T>> {
+    tracing::debug!("Waiting for channel...");
+    let res: Option<T> =
+        tokio::time::timeout(Duration::from_secs(30), async { c.recv().await }).await?;
+
+    Ok(res)
 }

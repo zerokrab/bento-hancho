@@ -1,27 +1,25 @@
 use crate::db::types::{BentoJobState, JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB, JobStatus};
 use crate::job_queue::MAX_RETRIES;
-use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::api::BentoAPI;
+use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;
+use tokio::sync::mpsc::Sender;
 
 #[derive(Debug, PartialEq)]
-pub enum WorkerUpdate {
+pub enum JobQueueMessage {
     JobSucceeded(JobRequestId, JobStatus),
     JobFailed(JobRequestId, JobStatus),
     JobTimeout(JobRequestId),
     WorkerOffline(WorkerId),
 }
 
-pub async fn handle_worker_update<B>(
-    update: &WorkerUpdate,
+pub async fn handle_worker_update(
+    update: &JobQueueMessage,
     db: Arc<HanchoSQLiteDB>,
-    worker_registry: Arc<WorkerRegistry<B>>,
-) where
-    B: BentoAPI,
-{
+    registry_tx: Sender<WorkerRegistryMsg>,
+) {
     match update {
-        WorkerUpdate::JobSucceeded(request_id, status) => {
+        JobQueueMessage::JobSucceeded(request_id, status) => {
             tracing::debug!(
                 "Handling JobDone worker update (request: {}, status: {:?})",
                 request_id,
@@ -31,7 +29,7 @@ pub async fn handle_worker_update<B>(
                 .await
                 .expect("Failed to update job state");
         }
-        WorkerUpdate::JobFailed(request_id, status) => {
+        JobQueueMessage::JobFailed(request_id, status) => {
             tracing::debug!(
                 "Handling JobFailed worker update (request_id={})",
                 request_id
@@ -46,7 +44,9 @@ pub async fn handle_worker_update<B>(
                             .await
                             .expect("Failed to update job state");
                     } else {
-                        let res = worker_registry.allocate_job(&request_id).await;
+                        let res = registry_tx
+                            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+                            .await;
                         match res {
                             Ok(_) => {
                                 tracing::debug!("Reallocated request {} for retry", request_id);
@@ -64,9 +64,12 @@ pub async fn handle_worker_update<B>(
                 ),
             }
         }
-        WorkerUpdate::WorkerOffline(worker_id) => {
+        JobQueueMessage::WorkerOffline(worker_id) => {
             tracing::debug!("Worker {} reported as being offline", worker_id);
-            match worker_registry.deregister_worker(&worker_id).await {
+            match registry_tx
+                .send(WorkerRegistryMsg::DeregisterWorker(worker_id.clone()))
+                .await
+            {
                 Ok(_) => {}
                 Err(e) => tracing::error!("Failed to deregister worker {}: {}", worker_id, e),
             }
@@ -78,7 +81,10 @@ pub async fn handle_worker_update<B>(
                             .await
                             .expect("Failed to update job state");
 
-                        match worker_registry.allocate_job(&job.request_id).await {
+                        match registry_tx
+                            .send(WorkerRegistryMsg::RunJob(job.request_id.clone()))
+                            .await
+                        {
                             Ok(_) => {}
                             Err(e) => tracing::error!(
                                 "Failed to reallocate job {}: {}",
@@ -95,7 +101,7 @@ pub async fn handle_worker_update<B>(
                 ),
             }
         }
-        WorkerUpdate::JobTimeout(request_id) => {
+        JobQueueMessage::JobTimeout(request_id) => {
             let jobs = db.get_worker_jobs_by_request_id(request_id).await;
 
             match jobs {
@@ -107,7 +113,9 @@ pub async fn handle_worker_update<B>(
                             .await
                             .expect("Failed to update job state");
                     } else {
-                        let res = worker_registry.allocate_job(&request_id).await;
+                        let res = registry_tx
+                            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+                            .await;
                         match res {
                             Ok(_) => {
                                 tracing::debug!("Reallocated request {} for retry", request_id);
@@ -133,18 +141,18 @@ mod tests {
     use super::*;
     use crate::db::types::BentoJobState;
     use crate::job_queue::tests::setup_test;
-    use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
+    use crate::test_helpers::{init_job_request, init_worker, init_worker_job, wait_for_channel};
     use anyhow::Result;
     use sqlx::SqlitePool;
 
     #[sqlx::test]
     async fn monitor_handle_done(pool: SqlitePool) -> Result<()> {
-        let (db, worker_registry, _, _) = setup_test(pool).await?;
-
+        let (db, _, _, _) = setup_test(pool).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
         let request = init_job_request("request1", db.clone()).await?;
 
         handle_worker_update(
-            &WorkerUpdate::JobSucceeded(
+            &JobQueueMessage::JobSucceeded(
                 request.id.clone(),
                 JobStatus::Snark {
                     status: BentoJobState::SUCCEEDED,
@@ -153,9 +161,11 @@ mod tests {
                 },
             ),
             db.clone(),
-            worker_registry.clone(),
+            tx,
         )
         .await;
+
+        assert!(rx.is_empty());
 
         let res = db.get_job_request(&request.id).await?;
         assert_eq!(res.state, BentoJobState::SUCCEEDED);
@@ -166,6 +176,7 @@ mod tests {
     #[sqlx::test]
     async fn monitor_handle_failed_with_retries(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
         init_worker("worker1", &registry).await?;
 
@@ -184,24 +195,26 @@ mod tests {
         };
 
         handle_worker_update(
-            &WorkerUpdate::JobFailed(request.id.clone(), status),
+            &JobQueueMessage::JobFailed(request.id.clone(), status),
             db.clone(),
-            registry.clone(),
+            tx,
         )
         .await;
 
+        let msg = wait_for_channel(&mut rx).await?;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
+        assert!(rx.is_empty());
+
         let request = db.get_job_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::RUNNING);
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 1);
 
         Ok(())
     }
 
     #[sqlx::test]
-    async fn monitor_handle_failed_no_more_retries(pool: SqlitePool) -> Result<()> {
+    async fn monitor_handle_failed_max_retries(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         let worker = init_worker("worker1", &registry).await?;
         let request = init_job_request("request1", db.clone()).await?;
@@ -223,24 +236,24 @@ mod tests {
         };
 
         handle_worker_update(
-            &WorkerUpdate::JobFailed(request.id.clone(), status),
+            &JobQueueMessage::JobFailed(request.id.clone(), status),
             db.clone(),
-            registry.clone(),
+            tx,
         )
         .await;
 
+        assert!(rx.is_empty());
+
         let request = db.get_job_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::FAILED);
-
-        let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
-        assert_eq!(jobs.len(), 3);
 
         Ok(())
     }
 
     #[sqlx::test]
-    async fn monitor_handle_worker_offline(pool: SqlitePool) -> anyhow::Result<()> {
+    async fn monitor_handle_worker_offline(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(10);
 
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;
@@ -252,39 +265,28 @@ mod tests {
         init_worker_job(&worker1.id, &request2.id, db.clone(), None).await?;
 
         handle_worker_update(
-            &WorkerUpdate::WorkerOffline(worker1.id.clone()),
+            &JobQueueMessage::WorkerOffline(worker1.id.clone()),
             db.clone(),
-            registry.clone(),
+            tx,
         )
         .await;
+
+        let msg = wait_for_channel(&mut rx).await?;
+        assert_eq!(
+            msg,
+            Some(WorkerRegistryMsg::DeregisterWorker(worker1.id.clone()))
+        );
+
+        let msg = wait_for_channel(&mut rx).await?;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request1.id.clone())));
+
+        let msg = wait_for_channel(&mut rx).await?;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request2.id.clone())));
+
+        assert!(rx.is_empty());
 
         let worker1_jobs = db.get_running_worker_jobs(&worker1.id).await?;
         assert_eq!(worker1_jobs.len(), 0);
-
-        let worker2_jobs = db.get_running_worker_jobs(&worker2.id).await?;
-        assert_eq!(worker2_jobs.len(), 2);
-
-        Ok(())
-    }
-
-    #[sqlx::test]
-    async fn monitor_handle_worker_offline_one_worker(pool: SqlitePool) -> Result<()> {
-        let (db, registry, _, _) = setup_test(pool).await?;
-
-        let worker = init_worker("worker1", &registry).await?;
-
-        let request = init_job_request("request1", db.clone()).await?;
-        init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
-
-        handle_worker_update(
-            &WorkerUpdate::WorkerOffline(worker.id.clone()),
-            db.clone(),
-            registry.clone(),
-        )
-        .await;
-
-        let worker_jobs = db.get_running_worker_jobs(&worker.id).await?;
-        assert_eq!(worker_jobs.len(), 0);
 
         Ok(())
     }
@@ -292,6 +294,35 @@ mod tests {
     #[sqlx::test]
     async fn monitor_handle_job_timeout(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+
+        let worker = init_worker("worker1", &registry).await?;
+
+        let request = init_job_request("request1", db.clone()).await?;
+
+        init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+
+        handle_worker_update(
+            &JobQueueMessage::JobTimeout(request.id.clone()),
+            db.clone(),
+            tx,
+        )
+        .await;
+
+        let msg = wait_for_channel(&mut rx).await?;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
+        assert!(rx.is_empty());
+
+        let request = db.get_job_request(&request.id).await?;
+        assert_eq!(request.state, BentoJobState::RUNNING);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn monitor_handle_job_timeout_max_retries(pool: SqlitePool) -> Result<()> {
+        let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         let worker = init_worker("worker1", &registry).await?;
 
@@ -299,16 +330,16 @@ mod tests {
 
         for _ in 0..MAX_RETRIES {
             init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
-            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
-            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
         }
 
         handle_worker_update(
-            &WorkerUpdate::JobTimeout(request.id.clone()),
+            &JobQueueMessage::JobTimeout(request.id.clone()),
             db.clone(),
-            registry.clone(),
+            tx,
         )
         .await;
+
+        assert!(rx.is_empty());
 
         let request = db.get_job_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::FAILED);

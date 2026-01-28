@@ -1,9 +1,12 @@
-use crate::docker::{setup_docker_manager, setup_docker_worker};
-use crate::utils::{
+mod common;
+
+use crate::common::docker::{setup_docker_manager, setup_docker_worker};
+use crate::common::jobs::{
     create_snark_job, create_stark_job, wait_for_snark_job_completion,
     wait_for_stark_job_completion,
 };
-use crate::{HANCHO_URL, init_logger, setup_workers};
+use crate::common::workers::setup_workers;
+use crate::common::{HANCHO_URL, init_logger};
 use bonsai_sdk::non_blocking::Client;
 use hancho::api::client::HanchoClient;
 use tokio::try_join;

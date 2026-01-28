@@ -2,41 +2,28 @@ mod worker_updates;
 
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-pub(crate) use crate::job_queue::worker_updates::WorkerUpdate;
+pub(crate) use crate::job_queue::worker_updates::JobQueueMessage;
 use crate::job_queue::worker_updates::handle_worker_update;
-use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::api::BentoAPI;
+use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
 use std::sync::Arc;
 use tokio::spawn;
-use tokio::sync::mpsc::Receiver;
+use tokio::sync::mpsc::{Receiver, Sender};
 use uuid::Uuid;
 use workflow_common::CompressType;
 
 const MAX_RETRIES: usize = 3;
 
-pub struct JobQueue<B: BentoAPI> {
+pub struct JobQueue {
     db: Arc<HanchoSQLiteDB>,
-    worker_registry: Arc<WorkerRegistry<B>>,
-    job_updates: Option<Receiver<WorkerUpdate>>,
+    registry_tx: Sender<WorkerRegistryMsg>,
 }
 
-impl<B> JobQueue<B>
-where
-    B: BentoAPI,
-{
-    pub fn new(
-        db: Arc<HanchoSQLiteDB>,
-        worker_registry: Arc<WorkerRegistry<B>>,
-        job_updates: Receiver<WorkerUpdate>,
-    ) -> Self {
-        Self {
-            db,
-            worker_registry,
-            job_updates: Some(job_updates),
-        }
+impl JobQueue {
+    pub fn new(db: Arc<HanchoSQLiteDB>, registry_tx: Sender<WorkerRegistryMsg>) -> Self {
+        Self { db, registry_tx }
     }
 
     pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
@@ -71,7 +58,9 @@ where
             .await
             .context("Failed to insert job into database")?;
 
-        self.worker_registry.allocate_job(&request_id).await?;
+        self.registry_tx
+            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+            .await?;
 
         tracing::debug!("Successfully created stark job request {}", request_id);
 
@@ -109,7 +98,9 @@ where
             .await
             .context("Failed to insert job into database")?;
 
-        self.worker_registry.allocate_job(&request_id).await?;
+        self.registry_tx
+            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+            .await?;
 
         tracing::debug!("Successfully created groth16 job request {}", request_id);
 
@@ -122,23 +113,17 @@ where
         Ok(job.status)
     }
 
-    pub async fn start_monitor(&mut self) -> Result<()> {
-        let mut updates = self
-            .job_updates
-            .take()
-            .expect("Job updates receiver already taken");
+    pub async fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMessage>) {
         let db = self.db.clone();
-        let worker_registry = self.worker_registry.clone();
+        let registry_tx = self.registry_tx.clone();
 
         spawn(async move {
-            while let Some(update) = updates.recv().await {
-                handle_worker_update(&update, db.clone(), worker_registry.clone()).await;
+            while let Some(update) = queue_rx.recv().await {
+                handle_worker_update(&update, db.clone(), registry_tx.clone()).await;
             }
         });
 
         tracing::debug!("Started job queue monitor");
-
-        Ok(())
     }
 }
 
@@ -147,33 +132,36 @@ mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
     use crate::test_helpers::{init_logger, init_worker};
+    use crate::worker_registry::WorkerRegistry;
     use crate::worker_registry::worker::api::bento_api_mock::MockBentoClient;
     use anyhow::Result;
     use sqlx::SqlitePool;
-    use tokio::sync::mpsc::Sender;
 
     pub async fn setup_test(
         pool: SqlitePool,
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
         Arc<WorkerRegistry<MockBentoClient>>,
-        JobQueue<MockBentoClient>,
-        Sender<WorkerUpdate>,
+        JobQueue,
+        Receiver<WorkerRegistryMsg>,
     )> {
         init_logger();
 
         let db = Arc::new(HanchoSQLiteDB::from(&pool).await?);
-        let (sender, receiver) = tokio::sync::mpsc::channel(100);
-        let registry: Arc<WorkerRegistry<MockBentoClient>> =
-            Arc::new(WorkerRegistry::new(db.clone(), sender.clone(), None).await?);
-        let queue = JobQueue::new(db.clone(), registry.clone(), receiver);
 
-        Ok((db, registry, queue, sender))
+        let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
+        let (queue_tx, _) = tokio::sync::mpsc::channel(100);
+
+        let registry: Arc<WorkerRegistry<MockBentoClient>> =
+            Arc::new(WorkerRegistry::new(db.clone(), queue_tx, None).await?);
+        let queue = JobQueue::new(db.clone(), registry_tx);
+
+        Ok((db, registry, queue, registry_rx))
     }
 
     #[sqlx::test]
     async fn create_stark_job(pool: SqlitePool) -> Result<()> {
-        let (db, registry, queue, _) = setup_test(pool).await?;
+        let (db, registry, queue, mut registry_rx) = setup_test(pool).await?;
 
         init_worker("worker1", &registry).await?;
 
@@ -189,15 +177,15 @@ mod tests {
 
         let _ = db.get_job_request(&request_id).await?;
 
-        let jobs = db.get_worker_jobs_by_request_id(&request_id).await?;
-        assert_eq!(jobs.len(), 1);
+        let msg = registry_rx.recv().await;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request_id.clone())));
 
         Ok(())
     }
 
     #[sqlx::test]
     async fn create_snark_job(pool: SqlitePool) -> Result<()> {
-        let (db, registry, queue, _) = setup_test(pool).await?;
+        let (db, registry, queue, mut registry_rx) = setup_test(pool).await?;
 
         init_worker("worker1", &registry).await?;
 
@@ -211,8 +199,8 @@ mod tests {
 
         let _ = db.get_job_request(&request_id).await?;
 
-        let jobs = db.get_worker_jobs_by_request_id(&request_id).await?;
-        assert_eq!(jobs.len(), 1);
+        let msg = registry_rx.recv().await;
+        assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request_id.clone())));
 
         Ok(())
     }

@@ -37,22 +37,24 @@ async fn main() -> Result<()> {
             .context("Failed to initialize database")?,
     );
 
-    let (updates_tx, updates_rx) = tokio::sync::mpsc::channel(100);
+    let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
+    let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
     let worker_registry =
-        Arc::new(WorkerRegistry::new(db.clone(), updates_tx, Some(metrics.worker.clone())).await?);
+        Arc::new(WorkerRegistry::new(db.clone(), queue_tx, Some(metrics.worker.clone())).await?);
 
-    let mut job_queue = JobQueue::new(db.clone(), worker_registry.clone(), updates_rx);
-
-    job_queue.start_monitor().await?;
+    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
 
     api::run(
         &args.api_args,
-        Arc::new(job_queue),
+        job_queue.clone(),
         worker_registry.clone(),
         metrics.clone(),
     )
     .await?;
+
+    job_queue.start_monitor(queue_rx).await;
+    worker_registry.start_monitor(registry_rx).await;
 
     tracing::info!("Hancho is shutting down....");
 

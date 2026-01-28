@@ -66,7 +66,7 @@ pub struct ApiArgs {
 
 pub struct AppState {
     s3_client: S3Client,
-    job_queue: Arc<JobQueue<BentoClient>>,
+    job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
     exec_timeout: i32,
@@ -78,7 +78,7 @@ pub struct AppState {
 impl AppState {
     pub async fn new(
         args: &ApiArgs,
-        job_queue: Arc<JobQueue<BentoClient>>,
+        job_queue: Arc<JobQueue>,
         worker_registry: Arc<WorkerRegistry<BentoClient>>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
@@ -107,7 +107,7 @@ impl AppState {
 
 pub async fn run(
     args: &ApiArgs,
-    job_queue: Arc<JobQueue<BentoClient>>,
+    job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {

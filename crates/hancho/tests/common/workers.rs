@@ -1,31 +1,6 @@
-use crate::docker::{setup_docker_manager, setup_docker_worker};
-use crate::utils::{create_stark_job, wait_for_stark_job_completion};
 use anyhow::{Result, anyhow};
-use bonsai_sdk::non_blocking::Client;
 use hancho::api::client::HanchoClient;
-use hancho::db::WorkerId;
 use serde::Serialize;
-use std::sync::Once;
-use std::time::Duration;
-use tokio::time::sleep;
-
-mod docker;
-mod test_simple_job;
-mod utils;
-
-pub const HANCHO_URL: &str = "http://localhost:8000";
-
-static INIT: Once = Once::new();
-
-pub fn init_logger() {
-    INIT.call_once(|| {
-        tracing_subscriber::fmt()
-            .with_test_writer()
-            .with_max_level(tracing::Level::DEBUG)
-            .try_init()
-            .ok();
-    });
-}
 
 #[derive(Serialize)]
 struct WorkerInfo {

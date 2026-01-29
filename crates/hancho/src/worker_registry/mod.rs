@@ -9,6 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::spawn;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::{Receiver, Sender};
@@ -19,7 +20,8 @@ type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
 
 pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
-    workers: WorkerMap<Worker<B>>,
+    pub workers: WorkerMap<Worker<B>>,
+    worker_poll_interval: Duration,
     queue_tx: Sender<JobQueueMessage>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -42,6 +44,7 @@ where
 {
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
+        worker_poll_interval: Duration,
         queue_tx: Sender<JobQueueMessage>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, anyhow::Error> {
@@ -55,7 +58,7 @@ where
             let worker = Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?;
 
             worker
-                .start_monitor()
+                .start_monitor(worker_poll_interval)
                 .await
                 .context("Failed to start worker monitor during WorkerRegistry initialization")?;
 
@@ -65,6 +68,7 @@ where
         Ok(Self {
             db,
             workers: map,
+            worker_poll_interval,
             queue_tx,
             metrics,
         })
@@ -110,7 +114,7 @@ where
         )
         .await?;
 
-        worker.start_monitor().await?;
+        worker.start_monitor(self.worker_poll_interval).await?;
 
         self.db.insert_worker(config).await?;
 
@@ -172,8 +176,6 @@ where
             }
         };
 
-        tracing::debug!("Selected worker {} for next job", worker_id);
-
         Ok(worker_id.clone())
     }
 
@@ -202,6 +204,8 @@ where
 
         let worker_id = self.select_available_worker(prev_workers).await?;
 
+        tracing::debug!("Selected worker {} for next job", worker_id);
+
         let mut workers = self.workers.write().await;
         let worker = workers
             .get_mut(&worker_id)
@@ -211,7 +215,11 @@ where
 
         match res {
             Ok(_) => {
-                tracing::debug!("Allocated job {} to worker {}", job_id, worker_id);
+                tracing::debug!(
+                    "Successfully allocated job {} to worker {}",
+                    job_id,
+                    worker_id
+                );
                 Ok(())
             }
             Err(e @ WorkerErr::BentoApiConnectionFailed)
@@ -242,8 +250,8 @@ where
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
+    use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
-    use crate::worker_registry::worker::api::bento_api_mock::MockBentoClient;
     use anyhow::Result;
     use sqlx::SqlitePool;
     use tokio::sync::mpsc;
@@ -252,8 +260,13 @@ mod tests {
     async fn register_worker(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
         let (sender, _) = mpsc::channel(100);
-        let registry: WorkerRegistry<MockBentoClient> =
-            WorkerRegistry::<MockBentoClient>::new(Arc::new(db.clone()), sender, None).await?;
+        let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
+            Arc::new(db.clone()),
+            Duration::MAX,
+            sender,
+            None,
+        )
+        .await?;
 
         let worker = init_worker("worker1", &registry).await?;
 
@@ -269,7 +282,7 @@ mod tests {
         let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
-            WorkerRegistry::new(db.clone(), sender, None).await?;
+            WorkerRegistry::new(db.clone(), Duration::MAX, sender, None).await?;
 
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;

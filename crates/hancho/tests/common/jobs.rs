@@ -2,9 +2,13 @@ use anyhow::{Context, Result, anyhow};
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{SessionStatusRes, SnarkStatusRes};
 use hancho::api::client::HanchoClient;
+use hancho::db::types::BentoJobState;
 use hancho::db::{JobRequestId, WorkerId};
+use hancho::job_queue::JobQueue;
 use risc0_zkvm::compute_image_id;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::error::Elapsed;
 use tokio::time::sleep;
 
 const JOB_WAIT_TIMEOUT_SECS: u64 = 60;
@@ -111,4 +115,28 @@ pub async fn create_snark_job(bonsai_client: &Client, session_id: &str) -> Resul
     tracing::info!("Created snark job: {}", res.uuid);
 
     Ok(res)
+}
+
+pub async fn wait_for_request_status_change(
+    request_id: &JobRequestId,
+    job_queue: Arc<JobQueue>,
+) -> std::result::Result<BentoJobState, Elapsed> {
+    let res = tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+
+        loop {
+            let status = job_queue.get_request_status(request_id).await.unwrap();
+
+            match status.status() {
+                BentoJobState::Failed => return Ok(BentoJobState::Failed),
+                BentoJobState::Succeeded => return Ok(BentoJobState::Succeeded),
+                BentoJobState::Running => {}
+            }
+
+            interval.tick().await;
+        }
+    })
+    .await?;
+
+    res
 }

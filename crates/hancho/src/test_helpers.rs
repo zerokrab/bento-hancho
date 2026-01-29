@@ -90,3 +90,139 @@ pub async fn wait_for_channel<T>(c: &mut Receiver<T>) -> Result<Option<T>> {
 
     Ok(res)
 }
+pub mod bento_api_mock {
+    use super::*;
+    use anyhow::anyhow;
+    use std::collections::VecDeque;
+
+    use crate::metrics::worker::WorkerMetrics;
+    use crate::worker_registry::worker::errors::WorkerErr;
+    use async_trait::async_trait;
+    use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+    use tokio::sync::Mutex;
+    use workflow_common::{CompressType, ExecutorResp};
+
+    pub struct MockBentoClient {
+        next_stark_status: Mutex<VecDeque<SessionStatusRes>>,
+        next_snark_status: Mutex<VecDeque<SnarkStatusRes>>,
+        next_taskdb_job_state: Mutex<VecDeque<Result<BentoJobState, WorkerErr>>>,
+        next_taskdb_exec_stats: Mutex<VecDeque<ExecutorResp>>,
+    }
+
+    impl MockBentoClient {
+
+        pub async fn set_next_stark_job_status(&self, status: SessionStatusRes) {
+            self.next_stark_status.lock().await.push_back(status);
+        }
+
+        pub async fn set_next_snark_job_status(&self, status: SnarkStatusRes) {
+            self.next_snark_status.lock().await.push_back(status);
+        }
+
+        pub async fn set_next_job_state(&self, state: Result<BentoJobState, WorkerErr>) {
+            self.next_taskdb_job_state.lock().await.push_back(state);
+        }
+
+        pub async fn set_next_exec_stats(&self, segments: u64, cycles: u64) {
+            self.next_taskdb_exec_stats
+                .lock()
+                .await
+                .push_back(ExecutorResp {
+                    segments,
+                    user_cycles: cycles,
+                    total_cycles: cycles,
+                    assumption_count: 0,
+                    povw_log_id: None,
+                    povw_job_number: None,
+                })
+        }
+    }
+
+    #[async_trait]
+    impl BentoAPI for MockBentoClient {
+        async fn new(
+            _worker_id: &str,
+            _taskdb_url: &str,
+            _api_url: &str,
+            _metrics: Option<Arc<WorkerMetrics>>,
+        ) -> Result<Self>
+        where
+            Self: Sized,
+        {
+            Ok(Self {
+                next_stark_status: Mutex::new(VecDeque::new()),
+                next_snark_status: Mutex::new(VecDeque::new()),
+                next_taskdb_job_state: Mutex::new(VecDeque::new()),
+                next_taskdb_exec_stats: Mutex::new(VecDeque::new()),
+            })
+        }
+
+        async fn create_stark_job(
+            &self,
+            _user_id: &str,
+            _reqs: &ProofReq,
+        ) -> Result<BentoUuid, WorkerErr> {
+            Ok(Uuid::new_v4().to_string())
+        }
+
+        async fn create_snark_job(
+            &self,
+            _user_id: &str,
+            _compression: CompressType,
+            _reqs: &SnarkReq,
+        ) -> Result<BentoUuid, WorkerErr> {
+            Ok(Uuid::new_v4().to_string())
+        }
+
+        async fn get_job_status(
+            &self,
+            _job_id: &BentoUuid,
+            proof_type: ProofType,
+        ) -> Result<JobStatus> {
+            match proof_type {
+                ProofType::Stark => {
+                    let status = self
+                        .next_stark_status
+                        .lock()
+                        .await
+                        .pop_front()
+                        .ok_or(anyhow!("Mock stark job status not set"))?;
+                    Ok(status.into())
+                }
+                ProofType::Snark => {
+                    let status = self
+                        .next_snark_status
+                        .lock()
+                        .await
+                        .pop_front()
+                        .ok_or(anyhow!("Mock snark job status not set"))?;
+                    Ok(status.into())
+                }
+            }
+        }
+
+        async fn get_taskdb_job_state(
+            &self,
+            _job_id: &BentoUuid,
+        ) -> Result<BentoJobState, WorkerErr> {
+            self.next_taskdb_job_state
+                .lock()
+                .await
+                .pop_front()
+                .unwrap_or_else(|| {
+                    Err(WorkerErr::TaskDbInternalErr(anyhow!(
+                        "Next taskdb state not set"
+                    )))
+                })
+        }
+
+        async fn get_taskdb_exec_stats(
+            &self,
+            _job_id: &BentoUuid,
+        ) -> Result<ExecutorResp, WorkerErr> {
+            self.next_taskdb_exec_stats.lock().await.pop_front().ok_or(
+                WorkerErr::TaskDbInternalErr(anyhow!("Next exec stats not set")),
+            )
+        }
+    }
+}

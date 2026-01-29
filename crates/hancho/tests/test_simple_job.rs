@@ -13,7 +13,7 @@ use tokio::try_join;
 
 #[tokio::test]
 async fn test_create_stark_job() -> anyhow::Result<()> {
-    init_logger();
+    init_logger("debug");
 
     let (_worker1, _worker2) =
         try_join!(setup_docker_worker(1, true), setup_docker_worker(2, true),)?;

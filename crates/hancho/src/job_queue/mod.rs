@@ -62,7 +62,7 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::debug!("Successfully created stark job request {}", request_id);
+        tracing::debug!("Initiated stark job request {}", request_id);
 
         Ok(request_id)
     }
@@ -102,12 +102,13 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::debug!("Successfully created groth16 job request {}", request_id);
+        tracing::debug!("Initiated groth16 job request {}", request_id);
 
         Ok(request_id)
     }
 
     pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
+        tracing::debug!("Getting job request status for {job_id}");
         let job = self.db.get_job_request(job_id).await?;
 
         Ok(job.status)
@@ -131,11 +132,12 @@ impl JobQueue {
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
+    use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{init_logger, init_worker};
     use crate::worker_registry::WorkerRegistry;
-    use crate::worker_registry::worker::api::bento_api_mock::MockBentoClient;
     use anyhow::Result;
     use sqlx::SqlitePool;
+    use std::time::Duration;
 
     pub async fn setup_test(
         pool: SqlitePool,
@@ -153,7 +155,7 @@ mod tests {
         let (queue_tx, _) = tokio::sync::mpsc::channel(100);
 
         let registry: Arc<WorkerRegistry<MockBentoClient>> =
-            Arc::new(WorkerRegistry::new(db.clone(), queue_tx, None).await?);
+            Arc::new(WorkerRegistry::new(db.clone(), Duration::MAX, queue_tx, None).await?);
         let queue = JobQueue::new(db.clone(), registry_tx);
 
         Ok((db, registry, queue, registry_rx))

@@ -47,7 +47,6 @@ pub trait BentoAPI: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct BentoClient {
     worker_id: String,
-    taskdb_url: String,
     api_url: String,
     pool: PgPool,
     metrics: Option<Arc<WorkerMetrics>>,
@@ -57,7 +56,7 @@ impl BentoClient {
     async fn bento_api_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = anyhow::Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, WorkerErr>>,
     {
         let mut attempts = 0;
         loop {
@@ -79,7 +78,7 @@ impl BentoClient {
     async fn taskdb_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = anyhow::Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, WorkerErr>>,
     {
         let mut attempts = 0;
 
@@ -99,6 +98,7 @@ impl BentoClient {
         }
     }
     async fn get_stark_job_status(&self, job_id: &str) -> Result<SessionStatusRes> {
+        tracing::debug!("Requesting stark job status");
         let client = Client::from_parts(self.api_url.clone(), "".to_string(), risc0_zkvm::VERSION)?;
 
         let session = SessionId::new(job_id.to_string());
@@ -112,6 +112,7 @@ impl BentoClient {
     }
 
     async fn get_snark_job_status(&self, job_id: &str) -> Result<SnarkStatusRes> {
+        tracing::debug!("Requesting snark job status");
         let client = Client::from_parts(self.api_url.clone(), "".to_string(), risc0_zkvm::VERSION)?;
 
         let session = SnarkId::new(job_id.to_string());
@@ -142,7 +143,6 @@ impl BentoAPI for BentoClient {
             ))?;
         Ok(Self {
             worker_id: worker_id.to_string(),
-            taskdb_url: taskdb_url.to_string(),
             api_url: String::from(api_url),
             pool,
             metrics,
@@ -154,6 +154,7 @@ impl BentoAPI for BentoClient {
         user_id: &str,
         reqs: &ProofReq,
     ) -> Result<BentoUuid, WorkerErr> {
+        tracing::debug!("Requesting stark job on {}", self.api_url);
         BentoClient::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),
@@ -184,6 +185,7 @@ impl BentoAPI for BentoClient {
         compression: CompressType,
         reqs: &SnarkReq,
     ) -> Result<BentoUuid, WorkerErr> {
+        tracing::debug!("Requesting snark job on {}", self.api_url);
         BentoClient::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),
@@ -227,6 +229,8 @@ impl BentoAPI for BentoClient {
     }
 
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr> {
+        tracing::debug!("Requesting taskdb job state"); // TODO: Specify worker id, or otherwise add context
+
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");
 
         BentoClient::taskdb_with_retry(|| async move {
@@ -264,131 +268,5 @@ impl BentoAPI for BentoClient {
         .context("Failed to get task output as exec response")?;
 
         Ok(res.0)
-    }
-}
-
-#[cfg(test)]
-pub mod bento_api_mock {
-    use super::*;
-    use anyhow::anyhow;
-    use std::sync::Mutex;
-
-    pub struct MockBentoClient {
-        next_stark_status: Mutex<Option<SessionStatusRes>>,
-        next_snark_status: Mutex<Option<SnarkStatusRes>>,
-        next_taskdb_job_state: Mutex<Option<Result<BentoJobState, WorkerErr>>>,
-        next_taskdb_exec_stats: Mutex<Option<ExecutorResp>>,
-    }
-
-    impl MockBentoClient {
-        pub fn set_next_stark_job_status(&self, status: SessionStatusRes) {
-            *self.next_stark_status.lock().unwrap() = Some(status);
-        }
-
-        pub fn set_next_snark_job_status(&self, status: SnarkStatusRes) {
-            *self.next_snark_status.lock().unwrap() = Some(status)
-        }
-
-        pub fn set_next_job_state(&self, state: Result<BentoJobState, WorkerErr>) {
-            *self.next_taskdb_job_state.lock().unwrap() = Some(state);
-        }
-
-        pub fn set_next_exec_stats(&self, segments: u64, cycles: u64) {
-            *self.next_taskdb_exec_stats.lock().unwrap() = Some(ExecutorResp {
-                segments,
-                user_cycles: cycles,
-                total_cycles: cycles,
-                assumption_count: 0,
-                povw_log_id: None,
-                povw_job_number: None,
-            })
-        }
-    }
-
-    #[async_trait]
-    impl BentoAPI for MockBentoClient {
-        async fn new(
-            _worker_id: &str,
-            _taskdb_url: &str,
-            _api_url: &str,
-            _metrics: Option<Arc<WorkerMetrics>>,
-        ) -> Result<Self>
-        where
-            Self: Sized,
-        {
-            Ok(Self {
-                next_stark_status: Mutex::new(None),
-                next_snark_status: Mutex::new(None),
-                next_taskdb_job_state: Mutex::new(None),
-                next_taskdb_exec_stats: Mutex::new(None),
-            })
-        }
-
-        async fn create_stark_job(
-            &self,
-            _user_id: &str,
-            _reqs: &ProofReq,
-        ) -> Result<BentoUuid, WorkerErr> {
-            Ok(Uuid::new_v4().to_string())
-        }
-
-        async fn create_snark_job(
-            &self,
-            _user_id: &str,
-            _compression: CompressType,
-            _reqs: &SnarkReq,
-        ) -> Result<BentoUuid, WorkerErr> {
-            Ok(Uuid::new_v4().to_string())
-        }
-
-        async fn get_job_status(
-            &self,
-            _job_id: &BentoUuid,
-            proof_type: ProofType,
-        ) -> Result<JobStatus> {
-            match proof_type {
-                ProofType::Stark => {
-                    let status = self
-                        .next_stark_status
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .ok_or(anyhow!("Mock stark job status not set"))?;
-                    Ok(status.into())
-                }
-                ProofType::Snark => {
-                    let status = self
-                        .next_snark_status
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .ok_or(anyhow!("Mock snark job status not set"))?;
-                    Ok(status.into())
-                }
-            }
-        }
-
-        async fn get_taskdb_job_state(
-            &self,
-            _job_id: &BentoUuid,
-        ) -> Result<BentoJobState, WorkerErr> {
-            self.next_taskdb_job_state
-                .lock()
-                .unwrap()
-                .take()
-                .expect("No next job state set")
-        }
-
-        async fn get_taskdb_exec_stats(
-            &self,
-            _job_id: &BentoUuid,
-        ) -> Result<ExecutorResp, WorkerErr> {
-            Ok(self
-                .next_taskdb_exec_stats
-                .lock()
-                .unwrap()
-                .take()
-                .expect("No next exec stats set for mock worker"))
-        }
     }
 }

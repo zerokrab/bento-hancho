@@ -6,11 +6,11 @@ use crate::worker_registry::worker::WorkerConfig;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use errors::HanchoDbErr;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use std::str::FromStr;
 
-pub(crate) mod errors;
-pub(crate) mod types;
+pub mod errors;
+pub mod types;
 
 #[derive(Clone)]
 pub struct HanchoSQLiteDB {
@@ -87,18 +87,7 @@ impl HanchoSQLiteDB {
             .create_if_missing(true)
             .busy_timeout(std::time::Duration::from_secs(5));
 
-        let pool = SqlitePoolOptions::new()
-            // set timeouts to None for sqlite in-memory:
-            // https://github.com/launchbadge/sqlx/issues/1647
-            .max_lifetime(None)
-            .idle_timeout(None)
-            .min_connections(1)
-            // Limit the DB to a single connection to prevent database-locked
-            // this does effectively make the DB single threaded but it should be
-            // a non-issue with the low DB contention
-            .max_connections(1);
-
-        let pool = pool.connect_with(opts).await?;
+        let pool = SqlitePool::connect_with(opts).await?;
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 
@@ -229,11 +218,7 @@ impl HanchoDB for HanchoSQLiteDB {
         request_id: &JobRequestId,
         status: &JobStatus,
     ) -> Result<(), HanchoDbErr> {
-        let state = match status {
-            // Yes, status == state, blame bento
-            JobStatus::Stark { status, .. } => status,
-            JobStatus::Snark { status, .. } => status,
-        };
+        let state = status.status();
 
         let status = serde_json::to_string(&status).or(Err(HanchoDbErr::UnexpectedError(
             "Json encoding failed".into(),

@@ -120,7 +120,7 @@ impl WorkerJobEntry {
     }
 }
 
-#[derive(Deserialize, Serialize, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
 pub enum BentoJobState {
     Running,
     Succeeded,
@@ -211,6 +211,17 @@ pub enum JobStatus {
         output: Option<String>,
         error_msg: Option<String>,
     },
+}
+
+impl JobStatus {
+    // Returns the contained BentoJobState.
+    // Yes, status == state, blame bento.
+    pub fn status(&self) -> BentoJobState {
+        match self {
+            JobStatus::Stark { status, .. } => status.clone(),
+            JobStatus::Snark { status, .. } => status.clone(),
+        }
+    }
 }
 
 impl From<SessionStatusRes> for JobStatus {

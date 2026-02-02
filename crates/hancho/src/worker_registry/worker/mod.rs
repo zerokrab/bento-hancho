@@ -1,8 +1,8 @@
 pub mod api;
 pub mod errors;
 
+use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, ExecStats, JobParams, JobRequestId, WorkerId};
-use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;

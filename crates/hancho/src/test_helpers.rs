@@ -1,7 +1,7 @@
+use crate::db::HanchoSQLiteDB;
 use crate::db::types::{
     BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
-use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::worker_registry::WorkerRegistry;
 use crate::worker_registry::worker::WorkerConfig;
 use crate::worker_registry::worker::api::BentoAPI;

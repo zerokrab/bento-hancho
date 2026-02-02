@@ -1,6 +1,6 @@
+use crate::db::HanchoSQLiteDB;
 use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
-use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::WorkerRegistryErr::{

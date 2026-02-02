@@ -4,7 +4,6 @@ use crate::common::jobs::wait_for_request_status_change;
 use crate::common::setup_test;
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
-use hancho::db::HanchoDB;
 use hancho::db::types::BentoUuid;
 use hancho::db::types::{BentoJobState, JobStatus};
 use hancho::mock_uuid;

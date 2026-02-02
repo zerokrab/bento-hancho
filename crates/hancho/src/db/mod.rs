@@ -3,7 +3,6 @@ use crate::db::types::{
     BentoUuid, ExecStats, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
 };
 use crate::worker_registry::worker::{WorkerConfig, WorkerState};
-use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use errors::HanchoDbErr;
 use sqlx::Row;
@@ -16,75 +15,6 @@ pub mod types;
 #[derive(Clone)]
 pub struct HanchoSQLiteDB {
     pool: SqlitePool,
-}
-
-#[async_trait]
-pub trait HanchoDB: Send + Sync + 'static {
-    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr>;
-
-    async fn get_worker_state(&self, worker_id: &WorkerId) -> Result<WorkerState, HanchoDbErr>;
-
-    async fn update_worker_state(
-        &self,
-        worker_id: &WorkerId,
-        state: WorkerState,
-    ) -> Result<(), HanchoDbErr>;
-
-    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr>;
-
-    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr>;
-
-    async fn insert_job_request(&self, job: &JobRequest) -> Result<(), HanchoDbErr>;
-
-    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr>;
-
-    async fn update_job_request_state(
-        &self,
-        job_id: &JobRequestId,
-        state: BentoJobState,
-    ) -> Result<(), HanchoDbErr>;
-
-    async fn update_job_request_state_and_status(
-        &self,
-        job_id: &JobRequestId,
-        status: &JobStatus,
-    ) -> Result<(), HanchoDbErr>;
-
-    async fn insert_worker_job(
-        &self,
-        worker_id: &WorkerId,
-        job_id: &BentoUuid,
-        request_id: &JobRequestId,
-        expected_by: Option<DateTime<Utc>>,
-    ) -> Result<(), HanchoDbErr>;
-
-    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, HanchoDbErr>;
-
-    async fn get_worker_jobs_by_request_id(
-        &self,
-        request_id: &JobRequestId,
-    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr>;
-
-    async fn get_running_worker_jobs(
-        &self,
-        worker_id: &WorkerId,
-    ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr>;
-
-    async fn count_running_worker_jobs(&self, worker_id: &WorkerId) -> Result<u32, HanchoDbErr>;
-
-    async fn update_worker_job_state(
-        &self,
-        job_id: &BentoUuid,
-        state: BentoJobState,
-    ) -> Result<(), HanchoDbErr>;
-
-    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr>;
-
-    async fn get_exec_stats(
-        &self,
-        image_id: &str,
-        input_id: &str,
-    ) -> Result<Option<ExecStats>, HanchoDbErr>;
 }
 
 impl HanchoSQLiteDB {
@@ -105,11 +35,8 @@ impl HanchoSQLiteDB {
     pub fn from(pool: &SqlitePool) -> Result<HanchoSQLiteDB, HanchoDbErr> {
         Ok(HanchoSQLiteDB { pool: pool.clone() })
     }
-}
 
-#[async_trait]
-impl HanchoDB for HanchoSQLiteDB {
-    async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {
+    pub async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {
         let res: Option<WorkerConfig> =
             sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers WHERE id = $1")
                 .bind(&config.id)
@@ -134,7 +61,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_worker_state(&self, worker_id: &WorkerId) -> Result<WorkerState, HanchoDbErr> {
+    pub async fn get_worker_state(&self, worker_id: &WorkerId) -> Result<WorkerState, HanchoDbErr> {
         let res: Option<SqliteRow> = sqlx::query("SELECT state FROM workers WHERE id = $1")
             .bind(worker_id)
             .fetch_optional(&self.pool)
@@ -146,7 +73,7 @@ impl HanchoDB for HanchoSQLiteDB {
         }
     }
 
-    async fn update_worker_state(
+    pub async fn update_worker_state(
         &self,
         worker_id: &WorkerId,
         state: WorkerState,
@@ -164,7 +91,10 @@ impl HanchoDB for HanchoSQLiteDB {
         }
     }
 
-    async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr> {
+    pub async fn get_worker_config(
+        &self,
+        worker_id: &WorkerId,
+    ) -> Result<WorkerConfig, HanchoDbErr> {
         let res: Option<WorkerConfig> =
             sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers WHERE id = $1")
                 .bind(worker_id)
@@ -178,7 +108,7 @@ impl HanchoDB for HanchoSQLiteDB {
         }
     }
 
-    async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr> {
+    pub async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr> {
         let res: Vec<WorkerConfig> =
             sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers")
                 .fetch_all(&self.pool)
@@ -187,7 +117,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(res)
     }
 
-    async fn insert_job_request(&self, request: &JobRequest) -> Result<(), HanchoDbErr> {
+    pub async fn insert_job_request(&self, request: &JobRequest) -> Result<(), HanchoDbErr> {
         let job_params =
             serde_json::to_string(&request.params).expect("Failed to serialize job params");
         let job_status =
@@ -209,7 +139,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr> {
+    pub async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr> {
         let row = sqlx::query("SELECT * FROM requests WHERE id = $1")
             .bind(job_id)
             .fetch_optional(&self.pool)
@@ -223,7 +153,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(job)
     }
 
-    async fn update_job_request_state(
+    pub async fn update_job_request_state(
         &self,
         job_id: &JobRequestId,
         state: BentoJobState,
@@ -242,7 +172,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn update_job_request_state_and_status(
+    pub async fn update_job_request_state_and_status(
         &self,
         request_id: &JobRequestId,
         status: &JobStatus,
@@ -270,7 +200,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn insert_worker_job(
+    pub async fn insert_worker_job(
         &self,
         worker_id: &WorkerId,
         job_id: &BentoUuid,
@@ -301,7 +231,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, HanchoDbErr> {
+    pub async fn get_worker_job(&self, job_id: &BentoUuid) -> Result<WorkerJobEntry, HanchoDbErr> {
         let job = sqlx::query_as("SELECT * FROM worker_jobs WHERE id = $1")
             .bind(job_id)
             .fetch_optional(&self.pool)
@@ -313,7 +243,7 @@ impl HanchoDB for HanchoSQLiteDB {
         }
     }
 
-    async fn get_worker_jobs_by_request_id(
+    pub async fn get_worker_jobs_by_request_id(
         &self,
         request_id: &JobRequestId,
     ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr> {
@@ -326,7 +256,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(res)
     }
 
-    async fn get_running_worker_jobs(
+    pub async fn get_running_worker_jobs(
         &self,
         worker_id: &WorkerId,
     ) -> Result<Vec<WorkerJobEntry>, HanchoDbErr> {
@@ -340,7 +270,10 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(jobs)
     }
 
-    async fn count_running_worker_jobs(&self, worker_id: &WorkerId) -> Result<u32, HanchoDbErr> {
+    pub async fn count_running_worker_jobs(
+        &self,
+        worker_id: &WorkerId,
+    ) -> Result<u32, HanchoDbErr> {
         let count = sqlx::query_scalar(
             "SELECT COUNT(*) FROM worker_jobs WHERE state = $1 AND worker_id = $2",
         )
@@ -352,7 +285,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(count)
     }
 
-    async fn update_worker_job_state(
+    pub async fn update_worker_job_state(
         &self,
         job_id: &BentoUuid,
         state: BentoJobState,
@@ -371,7 +304,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr> {
+    pub async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr> {
         sqlx::query("INSERT OR IGNORE INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
             .bind(&stats.image_id)
             .bind(&stats.input_id)
@@ -384,7 +317,7 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn get_exec_stats(
+    pub async fn get_exec_stats(
         &self,
         image_id: &str,
         input_id: &str,
@@ -401,10 +334,10 @@ impl HanchoDB for HanchoSQLiteDB {
 
 #[cfg(test)]
 mod tests {
+    use crate::db::HanchoSQLiteDB;
     use crate::db::types::{
         BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, ProofType,
     };
-    use crate::db::{HanchoDB, HanchoSQLiteDB};
     use crate::test_helpers::init_logger;
     use crate::worker_registry::worker::{WorkerConfig, WorkerState};
     use anyhow::Result;

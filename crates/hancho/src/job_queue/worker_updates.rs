@@ -1,5 +1,5 @@
+use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, JobRequestId, JobStatus, WorkerId};
-use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::MAX_RETRIES;
 use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;

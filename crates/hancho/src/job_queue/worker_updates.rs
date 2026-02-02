@@ -1,25 +1,29 @@
-use crate::db::types::{BentoJobState, JobRequestId, WorkerId};
-use crate::db::{HanchoDB, HanchoSQLiteDB, JobStatus};
+use crate::db::types::{BentoJobState, JobRequestId, JobStatus, WorkerId};
+use crate::db::{HanchoDB, HanchoSQLiteDB};
 use crate::job_queue::MAX_RETRIES;
 use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 
 #[derive(Debug, PartialEq)]
-pub enum JobQueueMessage {
+pub enum JobQueueMsg {
+    // Successful job, request can be completed
     JobSucceeded(JobRequestId, JobStatus),
-    JobFailed(JobRequestId, JobStatus),
+    // Failed job, may be retried. Status included if available
+    JobFailed(JobRequestId, Option<JobStatus>),
+    // Job has exceeded expected duration
     JobTimeout(JobRequestId),
+    // Worker is unreachable, retry all running jobs
     WorkerOffline(WorkerId),
 }
 
 pub async fn handle_worker_update(
-    update: &JobQueueMessage,
+    update: &JobQueueMsg,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
 ) {
     match update {
-        JobQueueMessage::JobSucceeded(request_id, status) => {
+        JobQueueMsg::JobSucceeded(request_id, status) => {
             tracing::debug!(
                 "Handling JobDone worker update (request: {}, status: {:?})",
                 request_id,
@@ -29,20 +33,29 @@ pub async fn handle_worker_update(
                 .await
                 .expect("Failed to update job state");
         }
-        JobQueueMessage::JobFailed(request_id, status) => {
+        JobQueueMsg::JobFailed(request_id, status) => {
             tracing::debug!(
                 "Handling JobFailed worker update (request_id={})",
                 request_id
             );
+
             let jobs = db.get_worker_jobs_by_request_id(request_id).await;
+
             match jobs {
                 Ok(jobs) => {
                     if jobs.len() >= MAX_RETRIES {
-                        tracing::error!("Max retries reached for job {}", request_id);
+                        tracing::warn!("Max retries reached for job {}", request_id);
 
-                        db.update_job_request_state_and_status(request_id, status)
-                            .await
-                            .expect("Failed to update job state");
+                        match status {
+                            Some(status) => db
+                                .update_job_request_state_and_status(request_id, status)
+                                .await
+                                .expect("Failed to update job state"),
+                            None => db
+                                .update_job_request_state(request_id, BentoJobState::Failed)
+                                .await
+                                .expect("Failed to update job state"),
+                        }
                     } else {
                         let res = registry_tx
                             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
@@ -64,7 +77,7 @@ pub async fn handle_worker_update(
                 ),
             }
         }
-        JobQueueMessage::WorkerOffline(worker_id) => {
+        JobQueueMsg::WorkerOffline(worker_id) => {
             tracing::debug!("Worker {} reported as being offline", worker_id);
             match registry_tx
                 .send(WorkerRegistryMsg::DeregisterWorker(worker_id.clone()))
@@ -101,7 +114,7 @@ pub async fn handle_worker_update(
                 ),
             }
         }
-        JobQueueMessage::JobTimeout(request_id) => {
+        JobQueueMsg::JobTimeout(request_id) => {
             let jobs = db.get_worker_jobs_by_request_id(request_id).await;
 
             match jobs {
@@ -140,7 +153,9 @@ pub async fn handle_worker_update(
 mod tests {
     use super::*;
     use crate::db::types::BentoJobState;
+    use crate::db::types::BentoUuid;
     use crate::job_queue::tests::setup_test;
+    use crate::mock_uuid;
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job, wait_for_channel};
     use anyhow::Result;
     use sqlx::SqlitePool;
@@ -152,7 +167,7 @@ mod tests {
         let request = init_job_request("request1", db.clone()).await?;
 
         handle_worker_update(
-            &JobQueueMessage::JobSucceeded(
+            &JobQueueMsg::JobSucceeded(
                 request.id.clone(),
                 JobStatus::Snark {
                     status: BentoJobState::Succeeded,
@@ -195,7 +210,7 @@ mod tests {
         };
 
         handle_worker_update(
-            &JobQueueMessage::JobFailed(request.id.clone(), status),
+            &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
         )
@@ -222,8 +237,15 @@ mod tests {
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
 
-        for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+        for i in 0..MAX_RETRIES {
+            init_worker_job(
+                &worker.id,
+                &request.id,
+                &mock_uuid!(i + 1),
+                db.clone(),
+                None,
+            )
+            .await?;
         }
 
         let status = JobStatus::Stark {
@@ -236,7 +258,7 @@ mod tests {
         };
 
         handle_worker_update(
-            &JobQueueMessage::JobFailed(request.id.clone(), status),
+            &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
         )
@@ -261,11 +283,11 @@ mod tests {
         let request1 = init_job_request("request1", db.clone()).await?;
         let request2 = init_job_request("request2", db.clone()).await?;
 
-        init_worker_job(&worker1.id, &request1.id, db.clone(), None).await?;
-        init_worker_job(&worker1.id, &request2.id, db.clone(), None).await?;
+        init_worker_job(&worker1.id, &request1.id, &mock_uuid!(1), db.clone(), None).await?;
+        init_worker_job(&worker1.id, &request2.id, &mock_uuid!(2), db.clone(), None).await?;
 
         handle_worker_update(
-            &JobQueueMessage::WorkerOffline(worker1.id.clone()),
+            &JobQueueMsg::WorkerOffline(worker1.id.clone()),
             db.clone(),
             tx,
         )
@@ -300,14 +322,9 @@ mod tests {
 
         let request = init_job_request("request1", db.clone()).await?;
 
-        init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+        init_worker_job(&worker.id, &request.id, &mock_uuid!(1), db.clone(), None).await?;
 
-        handle_worker_update(
-            &JobQueueMessage::JobTimeout(request.id.clone()),
-            db.clone(),
-            tx,
-        )
-        .await;
+        handle_worker_update(&JobQueueMsg::JobTimeout(request.id.clone()), db.clone(), tx).await;
 
         let msg = wait_for_channel(&mut rx).await?;
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
@@ -328,16 +345,18 @@ mod tests {
 
         let request = init_job_request("request1", db.clone()).await?;
 
-        for _ in 0..MAX_RETRIES {
-            init_worker_job(&worker.id, &request.id, db.clone(), None).await?;
+        for i in 0..MAX_RETRIES {
+            init_worker_job(
+                &worker.id,
+                &request.id,
+                &mock_uuid!(i + 1),
+                db.clone(),
+                None,
+            )
+            .await?;
         }
 
-        handle_worker_update(
-            &JobQueueMessage::JobTimeout(request.id.clone()),
-            db.clone(),
-            tx,
-        )
-        .await;
+        handle_worker_update(&JobQueueMsg::JobTimeout(request.id.clone()), db.clone(), tx).await;
 
         assert!(rx.is_empty());
 

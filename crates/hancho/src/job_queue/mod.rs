@@ -2,7 +2,7 @@ mod worker_updates;
 
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-pub(crate) use crate::job_queue::worker_updates::JobQueueMessage;
+pub(crate) use crate::job_queue::worker_updates::JobQueueMsg;
 use crate::job_queue::worker_updates::handle_worker_update;
 use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
@@ -62,7 +62,7 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::debug!("Initiated stark job request {}", request_id);
+        tracing::info!("Initiated stark job request {}", request_id);
 
         Ok(request_id)
     }
@@ -102,7 +102,7 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::debug!("Initiated groth16 job request {}", request_id);
+        tracing::info!("Initiated groth16 job request {}", request_id);
 
         Ok(request_id)
     }
@@ -114,7 +114,7 @@ impl JobQueue {
         Ok(job.status)
     }
 
-    pub async fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMessage>) {
+    pub async fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
         let db = self.db.clone();
         let registry_tx = self.registry_tx.clone();
 

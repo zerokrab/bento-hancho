@@ -1,10 +1,11 @@
+use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::db::{HanchoDB, HanchoSQLiteDB};
-use crate::job_queue::JobQueueMessage;
+use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
-use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerTrait};
+use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerState, WorkerTrait};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -22,7 +23,7 @@ pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
     pub workers: WorkerMap<Worker<B>>,
     worker_poll_interval: Duration,
-    queue_tx: Sender<JobQueueMessage>,
+    queue_tx: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
 
@@ -45,7 +46,7 @@ where
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval: Duration,
-        queue_tx: Sender<JobQueueMessage>,
+        queue_tx: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, anyhow::Error> {
         let map = Arc::new(RwLock::new(HashMap::new()));
@@ -104,6 +105,27 @@ where
     }
 
     pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), anyhow::Error> {
+        match self.db.get_worker_state(&config.id).await {
+            Ok(WorkerState::Online) => {
+                tracing::error!("Worker with id {} is already registered", config.id);
+                return Err(anyhow!(
+                    "Worker with id {} is already registered",
+                    config.id
+                ));
+            }
+            Ok(WorkerState::Offline) => {
+                // Change state in db and proceed
+                self.db
+                    .update_worker_state(&config.id, WorkerState::Online)
+                    .await?;
+            }
+            Err(HanchoDbErr::WorkerNotFound(_)) => {
+                // Insert into db and proceed
+                self.db.insert_worker(config).await?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+
         let worker_metrics = self.metrics.clone();
 
         let worker = Worker::new(
@@ -115,8 +137,6 @@ where
         .await?;
 
         worker.start_monitor(self.worker_poll_interval).await?;
-
-        self.db.insert_worker(config).await?;
 
         self.workers.write().await.insert(config.id.clone(), worker);
 
@@ -133,7 +153,9 @@ where
 
     async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
         self.workers.write().await.remove(worker_id);
-        self.db.remove_worker(worker_id).await?;
+        self.db
+            .update_worker_state(worker_id, WorkerState::Offline)
+            .await?;
 
         if let Some(metrics) = &self.metrics {
             metrics.dec_worker_count();
@@ -197,8 +219,8 @@ where
         Ok(stats)
     }
 
-    pub async fn allocate_job(&self, job_id: &JobRequestId) -> Result<()> {
-        let prev_jobs = self.db.get_worker_jobs_by_request_id(job_id).await?;
+    pub async fn allocate_job(&self, request_id: &JobRequestId) -> Result<()> {
+        let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();
 
@@ -211,13 +233,13 @@ where
             .get_mut(&worker_id)
             .ok_or(anyhow!("worker ID not found"))?;
 
-        let res = worker.run_job(job_id).await;
+        let res = worker.run_job(request_id).await;
 
         match res {
             Ok(_) => {
                 tracing::debug!(
-                    "Successfully allocated job {} to worker {}",
-                    job_id,
+                    "Successfully allocated request {} to worker {}",
+                    request_id,
                     worker_id
                 );
                 Ok(())
@@ -226,7 +248,7 @@ where
             | Err(e @ WorkerErr::TaskDbConnectionFailed) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
-                    job_id,
+                    request_id,
                     worker_id,
                     e
                 );
@@ -236,7 +258,7 @@ where
             Err(e) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {}",
-                    job_id,
+                    request_id,
                     worker_id,
                     e
                 );
@@ -250,6 +272,8 @@ where
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
+    use crate::db::types::BentoUuid;
+    use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
     use anyhow::Result;
@@ -288,7 +312,14 @@ mod tests {
         let worker2 = init_worker("worker2", &registry).await?;
 
         init_job_request("request1", db.clone()).await?;
-        init_worker_job(&worker1.id, &String::from("request1"), db.clone(), None).await?;
+        init_worker_job(
+            &worker1.id,
+            &String::from("request1"),
+            &mock_uuid!(1),
+            db.clone(),
+            None,
+        )
+        .await?;
 
         let res = registry.select_available_worker(vec![]).await?;
         assert_eq!(res, worker2.id);
@@ -301,6 +332,7 @@ mod tests {
         init_worker_job(
             &worker1.id,
             &JobRequestId::from("request1"),
+            &mock_uuid!(2),
             db.clone(),
             None,
         )
@@ -308,6 +340,7 @@ mod tests {
         init_worker_job(
             &worker2.id,
             &JobRequestId::from("request1"),
+            &mock_uuid!(3),
             db.clone(),
             None,
         )

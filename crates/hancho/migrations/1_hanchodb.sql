@@ -1,5 +1,6 @@
 CREATE TABLE workers (
     id TEXT NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL CHECK(state IN ('Online', 'Offline')),
     api_url TEXT NOT NULL,
     taskdb_url TEXT NOT NULL,
     max_cycles INTEGER NOT NULL

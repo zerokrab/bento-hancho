@@ -1,0 +1,334 @@
+mod common;
+
+use crate::common::jobs::{wait_for_job_completion, wait_for_request_status_change};
+use crate::common::setup_test;
+use anyhow::Result;
+use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
+use hancho::db::HanchoDB;
+use hancho::db::types::BentoUuid;
+use hancho::db::types::{BentoJobState, JobStatus};
+use hancho::mock_uuid;
+use hancho::test_helpers::init_worker;
+use hancho::worker_registry::worker::errors::WorkerErr;
+use std::array;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_retry_failed_state_job() -> Result<()> {
+    let ctx = setup_test().await?;
+
+    init_worker("worker1", &ctx.worker_registry).await?;
+    init_worker("worker2", &ctx.worker_registry).await?;
+
+    let job1_id = mock_uuid!(1);
+    let job2_id = mock_uuid!(2);
+
+    let reqs = ProofReq {
+        img: "".to_string(),
+        input: "".to_string(),
+        assumptions: vec![],
+        execute_only: false,
+        exec_cycle_limit: None,
+    };
+
+    let worker1_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker1")
+        .unwrap()
+        .bento_client
+        .clone();
+
+    worker1_client.set_job_ids(vec![job1_id.clone()]).await;
+    worker1_client
+        .set_job_states(
+            &job1_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Failed)],
+        )
+        .await;
+
+    worker1_client
+        .set_next_stark_job_status(
+            &job1_id,
+            SessionStatusRes {
+                status: "FAILED".to_string(),
+                error_msg: Some("error".to_string()),
+                state: None,
+                elapsed_time: None,
+                receipt_url: None,
+                stats: None,
+            },
+        )
+        .await;
+
+    let worker2_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker2")
+        .unwrap()
+        .bento_client
+        .clone();
+
+    worker2_client.set_job_ids(vec![job2_id.clone()]).await;
+    worker2_client
+        .set_job_states(
+            &job2_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+    worker2_client
+        .set_next_exec_stats(&job2_id, 100, 1000)
+        .await;
+    worker2_client
+        .set_next_stark_job_status(
+            &job2_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
+
+    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+
+    assert_eq!(
+        status,
+        JobStatus::Stark {
+            status: BentoJobState::Succeeded,
+            receipt_url: Some("http://receipt".to_string()),
+            error_msg: None,
+            state: None,
+            elapsed_time: Some(100.0),
+            stats: None,
+        }
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_retry_on_bento_connection_fail() -> Result<()> {
+    let ctx = setup_test().await?;
+
+    init_worker("worker1", &ctx.worker_registry).await?;
+    init_worker("worker2", &ctx.worker_registry).await?;
+
+    let reqs = ProofReq {
+        img: "".to_string(),
+        input: "".to_string(),
+        assumptions: vec![],
+        execute_only: false,
+        exec_cycle_limit: None,
+    };
+
+    let job1_id = mock_uuid!(1);
+    let job2_id = mock_uuid!(2);
+
+    let worker1_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker1")
+        .unwrap()
+        .bento_client
+        .clone();
+    worker1_client.set_job_ids(vec![job1_id.clone()]).await;
+    worker1_client
+        .set_job_states(
+            &job1_id,
+            vec![
+                Ok(BentoJobState::Running),
+                Err(WorkerErr::BentoApiConnectionFailed),
+            ],
+        )
+        .await;
+
+    let worker2_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker2")
+        .unwrap()
+        .bento_client
+        .clone();
+    worker2_client.set_job_ids(vec![job2_id.clone()]).await;
+    worker2_client
+        .set_job_states(
+            &job2_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+    worker2_client
+        .set_next_exec_stats(&job2_id, 100, 1000)
+        .await;
+    worker2_client
+        .set_next_stark_job_status(
+            &job2_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
+
+    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
+    tracing::info!("Request finalized");
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+
+    assert_eq!(
+        status,
+        JobStatus::Stark {
+            status: BentoJobState::Succeeded,
+            receipt_url: Some("http://receipt".to_string()),
+            error_msg: None,
+            state: None,
+            elapsed_time: Some(100.0),
+            stats: None,
+        }
+    );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_retry_on_job_timeout() -> Result<()> {
+    let ctx = setup_test().await?;
+
+    init_worker("worker1", &ctx.worker_registry).await?;
+
+    let job1_id = mock_uuid!(1);
+    let job2_id = mock_uuid!(2);
+    let job3_id = mock_uuid!(3);
+
+    // Perform preflight to capture exec stats
+
+    let reqs = ProofReq {
+        img: "image".to_string(),
+        input: "input".to_string(),
+        assumptions: vec![],
+        execute_only: true,
+        exec_cycle_limit: None,
+    };
+
+    let worker_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker1")
+        .unwrap()
+        .bento_client
+        .clone();
+
+    worker_client
+        .set_job_ids(vec![job1_id.clone(), job2_id.clone(), job3_id.clone()])
+        .await;
+
+    worker_client
+        .set_job_states(
+            &job1_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+
+    worker_client.set_next_exec_stats(&job1_id, 10, 1000).await;
+
+    worker_client
+        .set_next_stark_job_status(
+            &job1_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
+
+    let request1_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+
+    wait_for_request_status_change(&request1_id, ctx.job_queue.clone()).await?;
+
+    let status = ctx.job_queue.get_request_status(&request1_id).await?;
+
+    assert_eq!(status.status(), BentoJobState::Succeeded);
+
+    // Run prove job, allow timeout
+
+    let reqs = ProofReq {
+        img: "image".to_string(),
+        input: "input".to_string(),
+        assumptions: vec![],
+        execute_only: false,
+        exec_cycle_limit: None,
+    };
+
+    let timeout_states: [Result<BentoJobState, WorkerErr>; 50] =
+        array::from_fn(|_| Ok(BentoJobState::Running));
+
+    worker_client
+        .set_job_states(&job2_id, timeout_states.into_iter().collect())
+        .await;
+    worker_client
+        .set_job_states(
+            &job3_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+
+    worker_client.set_next_exec_stats(&job3_id, 1, 1).await;
+
+    worker_client
+        .set_next_stark_job_status(
+            &job3_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
+
+    let request2_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+
+    wait_for_request_status_change(&request2_id, ctx.job_queue.clone()).await?;
+
+    // Check expected_by is not None
+    let job = ctx.db.get_worker_job(&job2_id).await?;
+    assert!(job.expected_by.is_some());
+
+    // Check that 2nd job is created
+    let jobs = ctx.db.get_worker_jobs_by_request_id(&request2_id).await?;
+    assert_eq!(jobs.len(), 2);
+
+    // Check final job leads to request succeeding
+    let status = ctx.job_queue.get_request_status(&request2_id).await?;
+    assert_eq!(status.status(), BentoJobState::Succeeded);
+
+    Ok(())
+}

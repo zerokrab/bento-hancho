@@ -1,12 +1,13 @@
 use crate::db::types::BentoJobState;
-pub use crate::db::types::{
-    BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
+use crate::db::types::{
+    BentoUuid, ExecStats, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
 };
-use crate::worker_registry::worker::WorkerConfig;
+use crate::worker_registry::worker::{WorkerConfig, WorkerState};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use errors::HanchoDbErr;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
+use sqlx::Row;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqliteRow};
 use std::str::FromStr;
 
 pub mod errors;
@@ -21,7 +22,13 @@ pub struct HanchoSQLiteDB {
 pub trait HanchoDB: Send + Sync + 'static {
     async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr>;
 
-    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr>;
+    async fn get_worker_state(&self, worker_id: &WorkerId) -> Result<WorkerState, HanchoDbErr>;
+
+    async fn update_worker_state(
+        &self,
+        worker_id: &WorkerId,
+        state: WorkerState,
+    ) -> Result<(), HanchoDbErr>;
 
     async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr>;
 
@@ -103,19 +110,21 @@ impl HanchoSQLiteDB {
 #[async_trait]
 impl HanchoDB for HanchoSQLiteDB {
     async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {
-        let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(&config.id)
-            .fetch_optional(&self.pool)
-            .await?;
+        let res: Option<WorkerConfig> =
+            sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers WHERE id = $1")
+                .bind(&config.id)
+                .fetch_optional(&self.pool)
+                .await?;
 
         if res.is_some() {
             return Err(HanchoDbErr::WorkerAlreadyExists(config.id.to_string()));
         }
 
         sqlx::query(
-            "INSERT INTO workers (id, api_url, taskdb_url, max_cycles) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO workers (id, state, api_url, taskdb_url, max_cycles) VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(&config.id)
+        .bind(&WorkerState::Online)
         .bind(&config.api_url)
         .bind(&config.taskdb_url)
         .bind(config.max_cycles)
@@ -125,23 +134,42 @@ impl HanchoDB for HanchoSQLiteDB {
         Ok(())
     }
 
-    async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr> {
-        let res = sqlx::query("DELETE FROM workers WHERE id = $1")
+    async fn get_worker_state(&self, worker_id: &WorkerId) -> Result<WorkerState, HanchoDbErr> {
+        let res: Option<SqliteRow> = sqlx::query("SELECT state FROM workers WHERE id = $1")
             .bind(worker_id)
-            .execute(&self.pool)
-            .await;
+            .fetch_optional(&self.pool)
+            .await?;
 
         match res {
-            Ok(_) => Ok(()),
-            Err(e) => Err(HanchoDbErr::SqlErr(e)),
+            Some(row) => Ok(row.get("state")),
+            None => Err(HanchoDbErr::WorkerNotFound(worker_id.to_string())),
+        }
+    }
+
+    async fn update_worker_state(
+        &self,
+        worker_id: &WorkerId,
+        state: WorkerState,
+    ) -> Result<(), HanchoDbErr> {
+        let res = sqlx::query("UPDATE workers SET state = $1 WHERE id = $2")
+            .bind(state)
+            .bind(worker_id)
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            Err(HanchoDbErr::WorkerNotFound(worker_id.to_string()))
+        } else {
+            Ok(())
         }
     }
 
     async fn get_worker_config(&self, worker_id: &WorkerId) -> Result<WorkerConfig, HanchoDbErr> {
-        let res: Option<WorkerConfig> = sqlx::query_as("SELECT * FROM workers WHERE id = $1")
-            .bind(worker_id)
-            .fetch_optional(&self.pool)
-            .await?;
+        let res: Option<WorkerConfig> =
+            sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers WHERE id = $1")
+                .bind(worker_id)
+                .fetch_optional(&self.pool)
+                .await?;
 
         if let Some(worker) = res {
             Ok(worker)
@@ -151,9 +179,10 @@ impl HanchoDB for HanchoSQLiteDB {
     }
 
     async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr> {
-        let res: Vec<WorkerConfig> = sqlx::query_as("SELECT * FROM workers")
-            .fetch_all(&self.pool)
-            .await?;
+        let res: Vec<WorkerConfig> =
+            sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers")
+                .fetch_all(&self.pool)
+                .await?;
 
         Ok(res)
     }
@@ -343,7 +372,7 @@ impl HanchoDB for HanchoSQLiteDB {
     }
 
     async fn insert_exec_stats(&self, stats: &ExecStats) -> Result<(), HanchoDbErr> {
-        sqlx::query("INSERT INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
+        sqlx::query("INSERT OR IGNORE INTO exec_stats (image_id, input_id, cycle_count, segments, total_cycles) VALUES ($1, $2, $3, $4, $5)")
             .bind(&stats.image_id)
             .bind(&stats.input_id)
             .bind(stats.cycle_count)
@@ -377,7 +406,7 @@ mod tests {
     };
     use crate::db::{HanchoDB, HanchoSQLiteDB};
     use crate::test_helpers::init_logger;
-    use crate::worker_registry::worker::WorkerConfig;
+    use crate::worker_registry::worker::{WorkerConfig, WorkerState};
     use anyhow::Result;
     use chrono::Utc;
     use sqlx::SqlitePool;
@@ -420,7 +449,9 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn insert_get_remove_workers(pool: SqlitePool) -> Result<()> {
+    async fn insert_get_workers(pool: SqlitePool) -> Result<()> {
+        init_logger();
+
         let db = HanchoSQLiteDB::from(&pool)?;
 
         let worker1 = create_worker_config(1);
@@ -435,10 +466,25 @@ mod tests {
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 2);
 
-        db.remove_worker(&worker1.id).await?;
+        Ok(())
+    }
 
-        let workers = db.get_all_worker_configs().await?;
-        assert_eq!(workers.len(), 1);
+    #[sqlx::test]
+    async fn update_worker_state(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let worker1 = create_worker_config(1);
+
+        db.insert_worker(&worker1).await?;
+
+        let res = db.get_worker_state(&worker1.id).await?;
+        assert_eq!(res, WorkerState::Online);
+
+        db.update_worker_state(&worker1.id, WorkerState::Offline)
+            .await?;
+
+        let res = db.get_worker_state(&worker1.id).await?;
+        assert_eq!(res, WorkerState::Offline);
 
         Ok(())
     }
@@ -607,6 +653,17 @@ mod tests {
         let res = db.get_exec_stats(image_id, input_id).await?;
 
         assert_eq!(res, Some(stats));
+
+        // Should be able to insert same stats without error
+        let stats = ExecStats {
+            image_id: image_id.to_string(),
+            input_id: input_id.to_string(),
+            cycle_count: 1000,
+            segments: 5,
+            total_cycles: 1100,
+        };
+
+        db.insert_exec_stats(&stats).await?;
 
         Ok(())
     }

@@ -1,48 +1,20 @@
 mod common;
 
-use crate::common::init_logger;
 use crate::common::jobs::wait_for_request_status_change;
+use crate::common::setup_test;
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
-use hancho::db::types::BentoJobState;
-use hancho::db::{HanchoSQLiteDB, JobStatus};
-use hancho::job_queue::JobQueue;
-use hancho::test_helpers::bento_api_mock::MockBentoClient;
+use hancho::db::HanchoDB;
+use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
+use hancho::mock_uuid;
 use hancho::test_helpers::init_worker;
-use hancho::worker_registry::WorkerRegistry;
-use sqlx::SqlitePool;
-use std::sync::Arc;
-use std::time::Duration;
 use workflow_common::CompressType;
-
-async fn setup_test() -> Result<(Arc<WorkerRegistry<MockBentoClient>>, Arc<JobQueue>)> {
-    init_logger("sqlx=info,debug");
-
-    let pool = SqlitePool::connect("sqlite::memory:").await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-
-    let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
-
-    let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
-    let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
-
-    let worker_registry =
-        Arc::new(WorkerRegistry::new(db.clone(), Duration::from_secs(1), queue_tx, None).await?);
-
-    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
-
-    job_queue.clone().start_monitor(queue_rx).await;
-    worker_registry.clone().start_monitor(registry_rx).await;
-
-    Ok((worker_registry, job_queue))
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_create_stark_job() -> Result<()> {
-    let (worker_registry, job_queue): (Arc<WorkerRegistry<MockBentoClient>>, Arc<JobQueue>) =
-        setup_test().await?;
+    let ctx = setup_test().await?;
 
-    init_worker("worker1", &worker_registry).await?;
+    init_worker("worker1", &ctx.worker_registry).await?;
 
     let reqs = ProofReq {
         img: "".to_string(),
@@ -52,7 +24,10 @@ async fn test_create_stark_job() -> Result<()> {
         exec_cycle_limit: None,
     };
 
-    let worker_client = worker_registry
+    let job_id: BentoUuid = mock_uuid!(1);
+
+    let worker_client = ctx
+        .worker_registry
         .workers
         .read()
         .await
@@ -61,31 +36,33 @@ async fn test_create_stark_job() -> Result<()> {
         .bento_client
         .clone();
 
+    worker_client.set_job_ids(vec![job_id.clone()]).await;
     worker_client
-        .set_next_job_state(Ok(BentoJobState::Running))
+        .set_job_states(
+            &job_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
         .await;
+    worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
     worker_client
-        .set_next_job_state(Ok(BentoJobState::Succeeded))
+        .set_next_stark_job_status(
+            &job_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
         .await;
 
-    worker_client.set_next_exec_stats(100, 1000).await;
+    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
 
-    worker_client
-        .set_next_stark_job_status(SessionStatusRes {
-            status: "SUCCEEDED".to_string(),
-            error_msg: None,
-            state: None,
-            elapsed_time: Some(100.0),
-            receipt_url: Some("http://receipt".to_string()),
-            stats: None,
-        })
-        .await;
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
-    let request_id = job_queue.create_stark_job(&reqs, "").await?;
-
-    wait_for_request_status_change(&request_id, job_queue.clone()).await?;
-
-    let status = job_queue.get_request_status(&request_id).await?;
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
 
     assert_eq!(
         status,
@@ -103,17 +80,16 @@ async fn test_create_stark_job() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_create_snark_job() -> Result<()> {
-    let (worker_registry, job_queue): (Arc<WorkerRegistry<MockBentoClient>>, Arc<JobQueue>) =
-        setup_test().await?;
+async fn test_create_stark_job_exec_only() -> Result<()> {
+    let ctx = setup_test().await?;
 
-    init_worker("worker1", &worker_registry).await?;
+    init_worker("worker1", &ctx.worker_registry).await?;
 
-    let reqs = SnarkReq {
-        session_id: "some_uuid".to_string(),
-    };
+    let job1_id = mock_uuid!(1);
+    let job2_id = mock_uuid!(2);
 
-    let worker_client = worker_registry
+    let worker_client = ctx
+        .worker_registry
         .workers
         .read()
         .await
@@ -123,29 +99,160 @@ async fn test_create_snark_job() -> Result<()> {
         .clone();
 
     worker_client
-        .set_next_job_state(Ok(BentoJobState::Running))
-        .await;
-    worker_client
-        .set_next_job_state(Ok(BentoJobState::Succeeded))
+        .set_job_ids(vec![job1_id.clone(), job2_id.clone()])
         .await;
 
-    worker_client.set_next_exec_stats(100, 1000).await;
+    worker_client
+        .set_job_states(
+            &job1_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+    worker_client.set_next_exec_stats(&job1_id, 100, 1000).await;
+    worker_client
+        .set_next_stark_job_status(
+            &job1_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
 
     worker_client
-        .set_next_snark_job_status(SnarkStatusRes {
-            status: "SUCCEEDED".to_string(),
-            output: Some("http://receipt".to_string()),
+        .set_job_states(
+            &job2_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+    worker_client.set_next_exec_stats(&job2_id, 100, 1000).await;
+    worker_client
+        .set_next_stark_job_status(
+            &job2_id,
+            SessionStatusRes {
+                status: "SUCCEEDED".to_string(),
+                error_msg: None,
+                state: None,
+                elapsed_time: Some(100.0),
+                receipt_url: Some("http://receipt".to_string()),
+                stats: None,
+            },
+        )
+        .await;
+
+    // Initial job, exec only
+    let reqs = ProofReq {
+        img: "image".to_string(),
+        input: "input".to_string(),
+        assumptions: vec![],
+        execute_only: true,
+        exec_cycle_limit: None,
+    };
+
+    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+
+    assert_eq!(
+        status,
+        JobStatus::Stark {
+            status: BentoJobState::Succeeded,
+            receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
-        })
+            state: None,
+            elapsed_time: Some(100.0),
+            stats: None,
+        }
+    );
+
+    // Second job, prove with same image/input
+    let reqs = ProofReq {
+        img: "image".to_string(),
+        input: "input".to_string(),
+        assumptions: vec![],
+        execute_only: false,
+        exec_cycle_limit: None,
+    };
+
+    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+
+    assert_eq!(
+        status,
+        JobStatus::Stark {
+            status: BentoJobState::Succeeded,
+            receipt_url: Some("http://receipt".to_string()),
+            error_msg: None,
+            state: None,
+            elapsed_time: Some(100.0),
+            stats: None,
+        }
+    );
+
+    let jobs = ctx.db.get_worker_jobs_by_request_id(&request_id).await?;
+    assert_eq!(jobs.len(), 1);
+    assert!(jobs.first().unwrap().expected_by.is_some());
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_create_snark_job() -> Result<()> {
+    let ctx = setup_test().await?;
+
+    init_worker("worker1", &ctx.worker_registry).await?;
+
+    let job_id = mock_uuid!(1);
+
+    let worker_client = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker1")
+        .unwrap()
+        .bento_client
+        .clone();
+
+    worker_client.set_job_ids(vec![job_id.clone()]).await;
+    worker_client
+        .set_job_states(
+            &job_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
+        .await;
+    worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
+    worker_client
+        .set_next_snark_job_status(
+            &job_id,
+            SnarkStatusRes {
+                status: "SUCCEEDED".to_string(),
+                output: Some("http://receipt".to_string()),
+                error_msg: None,
+            },
+        )
         .await;
 
-    let request_id = job_queue
+    let reqs = SnarkReq {
+        session_id: "some_uuid".to_string(),
+    };
+
+    let request_id = ctx
+        .job_queue
         .create_groth16_job(&reqs, CompressType::Groth16, "")
         .await?;
 
-    wait_for_request_status_change(&request_id, job_queue.clone()).await?;
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
-    let status = job_queue.get_request_status(&request_id).await?;
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
 
     assert_eq!(
         status,
@@ -160,22 +267,15 @@ async fn test_create_snark_job() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_retry_failed_job() -> Result<()> {
-    let (worker_registry, job_queue): (Arc<WorkerRegistry<MockBentoClient>>, Arc<JobQueue>) =
-        setup_test().await?;
+async fn test_create_snark_blake3_job() -> Result<()> {
+    let ctx = setup_test().await?;
 
-    init_worker("worker1", &worker_registry).await?;
-    init_worker("worker2", &worker_registry).await?;
+    init_worker("worker1", &ctx.worker_registry).await?;
 
-    let reqs = ProofReq {
-        img: "".to_string(),
-        input: "".to_string(),
-        assumptions: vec![],
-        execute_only: false,
-        exec_cycle_limit: None,
-    };
+    let job_id = mock_uuid!(1);
 
-    let worker1_client = worker_registry
+    let worker_client = ctx
+        .worker_registry
         .workers
         .read()
         .await
@@ -183,54 +283,45 @@ async fn test_retry_failed_job() -> Result<()> {
         .unwrap()
         .bento_client
         .clone();
-    worker1_client
-        .set_next_job_state(Ok(BentoJobState::Running))
+
+    worker_client.set_job_ids(vec![job_id.clone()]).await;
+    worker_client
+        .set_job_states(
+            &job_id,
+            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+        )
         .await;
-    worker1_client
-        .set_next_job_state(Ok(BentoJobState::Failed))
+    worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
+    worker_client
+        .set_next_snark_job_status(
+            &job_id,
+            SnarkStatusRes {
+                status: "SUCCEEDED".to_string(),
+                output: Some("http://receipt".to_string()),
+                error_msg: None,
+            },
+        )
         .await;
 
-    let worker2_client = worker_registry
-        .workers
-        .read()
-        .await
-        .get("worker2")
-        .unwrap()
-        .bento_client
-        .clone();
-    worker2_client
-        .set_next_job_state(Ok(BentoJobState::Running))
-        .await;
-    worker2_client
-        .set_next_job_state(Ok(BentoJobState::Succeeded))
-        .await;
-    worker2_client.set_next_exec_stats(100, 1000).await;
-    worker2_client
-        .set_next_stark_job_status(SessionStatusRes {
-            status: "SUCCEEDED".to_string(),
-            error_msg: None,
-            state: None,
-            elapsed_time: Some(100.0),
-            receipt_url: Some("http://receipt".to_string()),
-            stats: None,
-        })
-        .await;
+    let reqs = SnarkReq {
+        session_id: "some_uuid".to_string(),
+    };
 
-    let request_id = job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx
+        .job_queue
+        .create_groth16_job(&reqs, CompressType::Blake3Groth16, "")
+        .await?;
 
-    wait_for_request_status_change(&request_id, job_queue.clone()).await?;
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
-    let status = job_queue.get_request_status(&request_id).await?;
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        JobStatus::Snark {
             status: BentoJobState::Succeeded,
-            receipt_url: Some("http://receipt".to_string()),
+            output: Some("http://receipt".to_string()),
             error_msg: None,
-            state: None,
-            elapsed_time: Some(100.0),
-            stats: None,
         }
     );
 

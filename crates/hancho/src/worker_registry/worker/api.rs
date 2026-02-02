@@ -1,5 +1,4 @@
-use crate::db::types::{BentoJobState, ProofType};
-use crate::db::{BentoUuid, JobStatus};
+use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType};
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
@@ -173,7 +172,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(session) => Ok(BentoUuid::from(session.uuid)),
-                Err(e) => Err(WorkerErr::BentoApiError(e)),
+                Err(e) => Err(WorkerErr::BentoApiErr(e)),
             }
         })
         .await
@@ -246,7 +245,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(state) => Ok(state.into()),
-                Err(e) => Err(WorkerErr::TaskDbSqlxError(e)),
+                Err(e) => Err(WorkerErr::TaskDbSqlxErr(e)),
             }
         })
         .await

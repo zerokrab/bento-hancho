@@ -109,14 +109,7 @@ impl WorkerJobEntry {
     pub fn is_overdue(&self) -> bool {
         self.expected_by
             .map(|exp| exp <= Utc::now())
-            .unwrap_or_else(|| {
-                tracing::warn!(
-                    "Job {} on worker {} has no expected completion time",
-                    self.id,
-                    self.worker_id
-                );
-                false
-            })
+            .unwrap_or_else(|| false)
     }
 }
 

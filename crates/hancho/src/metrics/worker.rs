@@ -1,4 +1,4 @@
-use crate::db::WorkerId;
+use crate::db::types::WorkerId;
 use chrono::{DateTime, Utc};
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;

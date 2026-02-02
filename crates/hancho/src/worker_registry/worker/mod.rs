@@ -8,7 +8,6 @@ use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::{Context, Result, anyhow};
-use async_trait::async_trait;
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,24 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
-
-#[async_trait]
-pub trait WorkerTrait<B: BentoAPI>: Send + Sync + 'static {
-    async fn new(
-        cfg: &WorkerConfig,
-        db: Arc<HanchoSQLiteDB>,
-        job_updates: Sender<JobQueueMsg>,
-        metrics: Option<Arc<WorkerMetrics>>,
-    ) -> Result<Self>
-    where
-        Self: Sized;
-    fn id(&self) -> WorkerId;
-    async fn start_monitor(&mut self, poll_interval: Duration) -> Result<(), WorkerErr>;
-    async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr>;
-    async fn running_jobs(&self) -> Result<u32, WorkerErr>;
-
-    async fn shutdown(&mut self) -> Result<(), WorkerErr>;
-}
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum WorkerState {
@@ -109,17 +90,13 @@ pub struct Worker<B> {
     monitor_cancel: Option<CancellationToken>,
 }
 
-#[async_trait]
-impl<B> WorkerTrait<B> for Worker<B>
-where
-    B: BentoAPI,
-{
-    async fn new(
+impl<B: BentoAPI> Worker<B> {
+    pub async fn new(
         cfg: &WorkerConfig,
         db: Arc<HanchoSQLiteDB>,
         job_updates: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
-    ) -> Result<Self> {
+    ) -> Result<Self, WorkerErr> {
         let bento_api =
             Arc::new(B::new(&cfg.id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
 
@@ -138,11 +115,11 @@ where
         })
     }
 
-    fn id(&self) -> WorkerId {
+    pub fn id(&self) -> WorkerId {
         self.cfg.id.clone()
     }
 
-    async fn start_monitor(&mut self, poll_interval: Duration) -> Result<(), WorkerErr> {
+    pub async fn start_monitor(&mut self, poll_interval: Duration) -> Result<(), WorkerErr> {
         let worker_id = self.cfg.id.clone();
         let db = self.db.clone();
         let bento_client = self.bento_client.clone();
@@ -188,7 +165,7 @@ where
         Ok(())
     }
 
-    async fn run_job(&self, request_id: &JobRequestId) -> Result<(), WorkerErr> {
+    pub async fn run_job(&self, request_id: &JobRequestId) -> Result<(), WorkerErr> {
         tracing::debug!(
             "Worker {} starting job for request {}",
             self.cfg.id,
@@ -257,7 +234,7 @@ where
         Ok(())
     }
 
-    async fn running_jobs(&self) -> Result<u32, WorkerErr> {
+    pub async fn running_jobs(&self) -> Result<u32, WorkerErr> {
         let res = self.db.count_running_worker_jobs(&self.cfg.id).await;
 
         match res {
@@ -272,7 +249,7 @@ where
         }
     }
 
-    async fn shutdown(&mut self) -> Result<(), WorkerErr> {
+    pub async fn shutdown(&mut self) -> Result<(), WorkerErr> {
         tracing::debug!("Shutting down worker {}", self.cfg.id);
         self.monitor_cancel
             .take()
@@ -528,6 +505,19 @@ mod tests {
                 (actual - start_time).num_seconds()
             );
         }
+    }
+
+    #[sqlx::test]
+    async fn shutdown_worker(pool: SqlitePool) -> Result<()> {
+        let (db, tx, mut rx, mut worker) = init_test(pool).await?;
+
+        worker.start_monitor(Duration::from_secs(10)).await?;
+        assert!(worker.monitor_cancel.is_some());
+
+        worker.shutdown().await?;
+        assert!(worker.monitor_cancel.is_none());
+
+        Ok(())
     }
 
     #[sqlx::test]

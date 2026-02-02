@@ -7,7 +7,7 @@ use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};
@@ -20,6 +20,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::Sender;
+use tokio_util::sync::CancellationToken;
 
 #[async_trait]
 pub trait WorkerTrait<B: BentoAPI>: Send + Sync + 'static {
@@ -32,9 +33,11 @@ pub trait WorkerTrait<B: BentoAPI>: Send + Sync + 'static {
     where
         Self: Sized;
     fn id(&self) -> WorkerId;
-    async fn start_monitor(&self, poll_interval: Duration) -> Result<(), WorkerErr>;
+    async fn start_monitor(&mut self, poll_interval: Duration) -> Result<(), WorkerErr>;
     async fn run_job(&self, job_id: &JobRequestId) -> Result<(), WorkerErr>;
     async fn running_jobs(&self) -> Result<u32, WorkerErr>;
+
+    async fn shutdown(&mut self) -> Result<(), WorkerErr>;
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -92,7 +95,6 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for WorkerState {
 #[derive(sqlx::FromRow, Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WorkerConfig {
     pub id: WorkerId,
-    // pub state: WorkerState,
     pub api_url: String,
     pub taskdb_url: String,
     pub max_cycles: u32,
@@ -104,6 +106,7 @@ pub struct Worker<B> {
     db: Arc<HanchoSQLiteDB>,
     job_updates: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
+    monitor_cancel: Option<CancellationToken>,
 }
 
 #[async_trait]
@@ -131,6 +134,7 @@ where
             bento_client: bento_api,
             job_updates,
             metrics,
+            monitor_cancel: None,
         })
     }
 
@@ -138,34 +142,46 @@ where
         self.cfg.id.clone()
     }
 
-    async fn start_monitor(&self, poll_interval: Duration) -> Result<(), WorkerErr> {
+    async fn start_monitor(&mut self, poll_interval: Duration) -> Result<(), WorkerErr> {
         let worker_id = self.cfg.id.clone();
         let db = self.db.clone();
         let bento_client = self.bento_client.clone();
         let job_updates = self.job_updates.clone();
         let metrics = self.metrics.clone();
 
+        let cancel_token = CancellationToken::new();
+        let child_token = cancel_token.child_token();
+
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(poll_interval);
 
             loop {
-                match refresh_job_state_internal(
-                    &worker_id,
-                    db.clone(),
-                    bento_client.clone(),
-                    job_updates.clone(),
-                    metrics.clone(),
-                )
-                .await
-                {
-                    Ok(_) => {
-                        tracing::debug!("Refreshed job state for worker {}", worker_id,);
+                tokio::select! {
+                    _ = interval.tick() => {
+                        match refresh_job_state_internal(
+                            &worker_id,
+                            db.clone(),
+                            bento_client.clone(),
+                            job_updates.clone(),
+                            metrics.clone(),
+                        )
+                        .await
+                        {
+                            Ok(_) => {
+                                tracing::debug!("Refreshed job state for worker {}", worker_id,);
+                            }
+                            Err(e) => tracing::error!("Failed to refresh worker job state: {}", e),
+                        }
                     }
-                    Err(e) => tracing::error!("Failed to refresh worker job state: {}", e),
+                    _ = child_token.cancelled() => {
+                        tracing::debug!("Monitor for worker {} cancelled", worker_id);
+                        break;
+                    }
                 }
-                interval.tick().await;
             }
         });
+
+        self.monitor_cancel = Some(cancel_token);
 
         tracing::debug!("Started monitor for worker {}", &self.cfg.id);
 
@@ -254,6 +270,17 @@ where
                 Err(e.into())
             }
         }
+    }
+
+    async fn shutdown(&mut self) -> Result<(), WorkerErr> {
+        tracing::debug!("Shutting down worker {}", self.cfg.id);
+        self.monitor_cancel
+            .take()
+            .ok_or(WorkerErr::InternalErr(anyhow!(
+                "Cannot shutdown worker monitor, has not been started"
+            )))?
+            .cancel();
+        Ok(())
     }
 }
 

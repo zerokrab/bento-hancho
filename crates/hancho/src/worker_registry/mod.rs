@@ -56,7 +56,8 @@ where
         for cfg in configs {
             let id = cfg.id.clone();
             let worker_metrics = metrics.clone();
-            let worker = Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?;
+            let mut worker =
+                Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?;
 
             worker
                 .start_monitor(worker_poll_interval)
@@ -128,7 +129,7 @@ where
 
         let worker_metrics = self.metrics.clone();
 
-        let worker = Worker::new(
+        let mut worker = Worker::new(
             config,
             self.db.clone(),
             self.queue_tx.clone(),
@@ -152,7 +153,13 @@ where
     }
 
     async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), anyhow::Error> {
-        self.workers.write().await.remove(worker_id);
+        let mut worker = self
+            .workers
+            .write()
+            .await
+            .remove(worker_id)
+            .ok_or(anyhow!("Worker not found"))?;
+        worker.shutdown().await?;
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
             .await?;

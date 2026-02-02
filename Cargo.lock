@@ -1911,6 +1911,7 @@ dependencies = [
  "taskdb",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-util",
  "tower-http",
  "tracing",
  "tracing-subscriber",

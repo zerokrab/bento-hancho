@@ -13,7 +13,6 @@ use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::RwLock;
@@ -21,12 +20,12 @@ use tokio::sync::mpsc::{Receiver, Sender};
 
 pub mod worker;
 
-type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, W>>>;
+type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, Arc<W>>>>;
 
 pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
     pub workers: WorkerMap<Worker<B>>,
-    worker_poll_interval: Duration,
+    worker_poll_interval_secs: u64,
     queue_tx: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -67,7 +66,7 @@ where
 {
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
-        worker_poll_interval: Duration,
+        worker_poll_interval_secs: u64,
         queue_tx: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, WorkerRegistryErr> {
@@ -78,10 +77,14 @@ where
         for cfg in configs {
             let id = cfg.id.clone();
             let worker_metrics = metrics.clone();
-            let mut worker =
-                Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?;
+            let worker =
+                Arc::new(Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?);
 
-            match worker.start_monitor(worker_poll_interval).await {
+            match worker
+                .clone()
+                .start_monitor(worker_poll_interval_secs)
+                .await
+            {
                 Ok(_) => {}
                 Err(e) => return Err(WorkerInitializationFailed(e)),
             }
@@ -92,7 +95,7 @@ where
         Ok(Self {
             db,
             workers: map,
-            worker_poll_interval,
+            worker_poll_interval_secs,
             queue_tx,
             metrics,
         })
@@ -148,15 +151,20 @@ where
 
         let worker_metrics = self.metrics.clone();
 
-        let mut worker = Worker::new(
-            config,
-            self.db.clone(),
-            self.queue_tx.clone(),
-            worker_metrics,
-        )
-        .await?;
+        let worker = Arc::new(
+            Worker::new(
+                config,
+                self.db.clone(),
+                self.queue_tx.clone(),
+                worker_metrics,
+            )
+            .await?,
+        );
 
-        worker.start_monitor(self.worker_poll_interval).await?;
+        worker
+            .clone()
+            .start_monitor(self.worker_poll_interval_secs)
+            .await?;
 
         self.workers.write().await.insert(config.id.clone(), worker);
 
@@ -172,7 +180,7 @@ where
     }
 
     async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
-        let mut worker = self
+        let worker = self
             .workers
             .write()
             .await
@@ -308,6 +316,7 @@ mod tests {
     use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
     use anyhow::Result;
     use sqlx::SqlitePool;
+    use std::time::Duration;
     use tokio::sync::mpsc;
 
     #[sqlx::test]
@@ -316,7 +325,7 @@ mod tests {
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
-            Duration::MAX,
+            Duration::MAX.as_secs(),
             sender,
             None,
         )
@@ -377,7 +386,7 @@ mod tests {
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
-            Duration::MAX,
+            Duration::MAX.as_secs(),
             sender,
             None,
         )
@@ -396,7 +405,7 @@ mod tests {
         let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
-            WorkerRegistry::new(db.clone(), Duration::MAX, sender, None).await?;
+            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
 
         let worker1 = init_worker("worker1", &registry).await?;
         let worker2 = init_worker("worker2", &registry).await?;

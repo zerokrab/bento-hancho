@@ -4,7 +4,6 @@ use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::worker_registry::WorkerRegistry;
 use sqlx::SqlitePool;
 use std::sync::{Arc, Once};
-use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 pub mod docker;
@@ -42,9 +41,7 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
     let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
     let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
-    let worker_registry = Arc::new(
-        WorkerRegistry::new(db.clone(), Duration::from_millis(100), queue_tx, None).await?,
-    );
+    let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, queue_tx, None).await?);
 
     let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
 

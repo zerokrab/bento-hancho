@@ -6,7 +6,6 @@ use hancho::job_queue::JobQueue;
 use hancho::metrics::Metrics;
 use hancho::worker_registry::WorkerRegistry;
 use std::sync::Arc;
-use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
@@ -44,11 +43,10 @@ async fn main() -> Result<()> {
     let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
     let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
-    let poll_duration = Duration::from_secs(args.bento_poll_interval);
     let worker_registry = Arc::new(
         WorkerRegistry::new(
             db.clone(),
-            poll_duration,
+            args.bento_poll_interval,
             queue_tx,
             Some(metrics.worker.clone()),
         )

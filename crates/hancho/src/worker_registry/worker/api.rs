@@ -66,9 +66,9 @@ impl BentoClient {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Bento API request failed, no more retries. err={}", e);
                         return Err(WorkerErr::BentoApiConnectionFailed);
-                    } else {
-                        tracing::warn!("Bento API request failed, retrying. err={}", e);
                     }
+
+                    tracing::warn!("Bento API request failed, retrying. err={}", e);
                 }
             }
         }
@@ -89,16 +89,16 @@ impl BentoClient {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Taskdb request failed, no more retries: {e}");
                         return Err(WorkerErr::TaskDbConnectionFailed);
-                    } else {
-                        tracing::warn!("Taskdb request failed, retrying (err={})", e);
                     }
+
+                    tracing::warn!("Taskdb request failed, retrying (err={})", e);
                 }
             }
         }
     }
     async fn get_stark_job_status(&self, job_id: &str) -> Result<SessionStatusRes> {
         tracing::debug!("Requesting stark job status");
-        let client = Client::from_parts(self.api_url.clone(), "".to_string(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(self.api_url.clone(), String::new(), risc0_zkvm::VERSION)?;
 
         let session = SessionId::new(job_id.to_string());
 
@@ -112,7 +112,7 @@ impl BentoClient {
 
     async fn get_snark_job_status(&self, job_id: &str) -> Result<SnarkStatusRes> {
         tracing::debug!("Requesting snark job status");
-        let client = Client::from_parts(self.api_url.clone(), "".to_string(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(self.api_url.clone(), String::new(), risc0_zkvm::VERSION)?;
 
         let session = SnarkId::new(job_id.to_string());
 
@@ -154,7 +154,7 @@ impl BentoAPI for BentoClient {
         reqs: &ProofReq,
     ) -> Result<BentoUuid, WorkerErr> {
         tracing::debug!("Requesting stark job on {}", self.api_url);
-        BentoClient::bento_api_with_retry(|| async move {
+        Self::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),
                 user_id.to_string(),
@@ -185,7 +185,7 @@ impl BentoAPI for BentoClient {
         reqs: &SnarkReq,
     ) -> Result<BentoUuid, WorkerErr> {
         tracing::debug!("Requesting snark job on {}", self.api_url);
-        BentoClient::bento_api_with_retry(|| async move {
+        Self::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),
                 user_id.to_string(),
@@ -208,7 +208,7 @@ impl BentoAPI for BentoClient {
                         .context("Failed to submit blake3groth16 job to worker")?;
                     Ok(id.uuid)
                 }
-                _ => panic!("Unsupported compression type"),
+                CompressType::None => panic!("Unsupported compression type"),
             }
         })
         .await
@@ -232,7 +232,7 @@ impl BentoAPI for BentoClient {
 
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");
 
-        BentoClient::taskdb_with_retry(|| async move {
+        Self::taskdb_with_retry(|| async move {
             let res: Result<JobState, sqlx::Error> = sqlx_execute_with_metrics(
                 sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
                     .bind(job_id)

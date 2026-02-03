@@ -138,13 +138,13 @@ impl WorkerMetrics {
             .get_or_create(&WorkerLabels {
                 worker_id: worker_id.to_string(),
             });
-        gauge.set(expected_cycles as i64);
+        gauge.set(i64::from(expected_cycles));
     }
 
     pub fn set_actual_cycles(&self, worker_id: &str, created_at: DateTime<Utc>, total_cycles: u64) {
         let duration = Utc::now() - created_at;
 
-        let actual_cycles = if duration.num_seconds() == 0 {
+        let actual_cycles = if duration.num_seconds() <= 0 {
             0
         } else {
             total_cycles / duration.num_seconds() as u64

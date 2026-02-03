@@ -22,8 +22,8 @@ pub enum ProofType {
 impl std::fmt::Display for ProofType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ProofType::Stark => write!(f, "Stark"),
-            ProofType::Snark => write!(f, "Snark"),
+            Self::Stark => write!(f, "Stark"),
+            Self::Snark => write!(f, "Snark"),
         }
     }
 }
@@ -56,7 +56,7 @@ impl JobRequest {
             _ => unreachable!(),
         };
 
-        JobRequest {
+        Self {
             id: row.get("id"),
             user_id: row.get("user_id"),
             state: row.get("state"),
@@ -108,8 +108,7 @@ pub struct WorkerJobEntry {
 impl WorkerJobEntry {
     pub fn is_overdue(&self) -> bool {
         self.expected_by
-            .map(|exp| exp <= Utc::now())
-            .unwrap_or_else(|| false)
+            .map_or_else(|| false, |exp| exp <= Utc::now())
     }
 }
 
@@ -134,9 +133,9 @@ impl From<String> for BentoJobState {
 impl From<taskdb::JobState> for BentoJobState {
     fn from(value: taskdb::JobState) -> Self {
         match value {
-            taskdb::JobState::Running => BentoJobState::Running,
-            taskdb::JobState::Failed => BentoJobState::Failed,
-            taskdb::JobState::Done => BentoJobState::Succeeded,
+            taskdb::JobState::Running => Self::Running,
+            taskdb::JobState::Failed => Self::Failed,
+            taskdb::JobState::Done => Self::Succeeded,
         }
     }
 }
@@ -157,9 +156,9 @@ impl FromStr for BentoJobState {
 impl std::fmt::Display for BentoJobState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BentoJobState::Running => write!(f, "RUNNING"),
-            BentoJobState::Succeeded => write!(f, "SUCCEEDED"),
-            BentoJobState::Failed => write!(f, "FAILED"),
+            Self::Running => write!(f, "RUNNING"),
+            Self::Succeeded => write!(f, "SUCCEEDED"),
+            Self::Failed => write!(f, "FAILED"),
         }
     }
 }
@@ -211,8 +210,7 @@ impl JobStatus {
     // Yes, status == state, blame bento.
     pub fn status(&self) -> BentoJobState {
         match self {
-            JobStatus::Stark { status, .. } => status.clone(),
-            JobStatus::Snark { status, .. } => status.clone(),
+            Self::Stark { status, .. } | Self::Snark { status, .. } => status.clone(),
         }
     }
 }

@@ -23,24 +23,24 @@ pub enum WorkerErr {
 
 impl From<sqlx::Error> for WorkerErr {
     fn from(e: sqlx::Error) -> Self {
-        WorkerErr::TaskDbSqlxErr(e)
+        Self::TaskDbSqlxErr(e)
     }
 }
 
 impl From<anyhow::Error> for WorkerErr {
     fn from(e: anyhow::Error) -> Self {
-        WorkerErr::InternalErr(e)
+        Self::InternalErr(e)
     }
 }
 
 impl From<HanchoDbErr> for WorkerErr {
     fn from(e: HanchoDbErr) -> Self {
-        WorkerErr::DatabaseErr(e)
+        Self::DatabaseErr(e)
     }
 }
 
 impl From<SendError<JobQueueMsg>> for WorkerErr {
     fn from(e: SendError<JobQueueMsg>) -> Self {
-        WorkerErr::ChannelSendFailed(e)
+        Self::ChannelSendFailed(e)
     }
 }

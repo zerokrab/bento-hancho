@@ -1,4 +1,4 @@
-pub(crate) use crate::api::AppState;
+pub use crate::api::AppState;
 use crate::db::types::JobStatus;
 use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
 use axum::{

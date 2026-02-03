@@ -7,11 +7,11 @@ use tokio::sync::mpsc::Sender;
 
 #[derive(Debug, PartialEq)]
 pub enum JobQueueMsg {
-    // Successful job, request can be completed
+    // Job successful, request can be completed
     JobSucceeded(JobRequestId, JobStatus),
-    // Failed job, may be retried. Status included if available
+    // Job failed, may be retried. Status included if available
     JobFailed(JobRequestId, Option<JobStatus>),
-    // Job has exceeded expected duration
+    // Job has exceeded the expected duration
     JobTimeout(JobRequestId),
     // Worker is unreachable, retry all running jobs
     WorkerOffline(WorkerId),
@@ -61,11 +61,11 @@ pub async fn handle_worker_update(
                             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
                             .await;
                         match res {
-                            Ok(_) => {
+                            Ok(()) => {
                                 tracing::debug!("Reallocated request {} for retry", request_id);
                             }
                             Err(e) => {
-                                tracing::error!("Failed to reallocate job {}: {}", request_id, e)
+                                tracing::error!("Failed to reallocate job {}: {}", request_id, e);
                             }
                         }
                     }
@@ -83,7 +83,7 @@ pub async fn handle_worker_update(
                 .send(WorkerRegistryMsg::DeregisterWorker(worker_id.clone()))
                 .await
             {
-                Ok(_) => {}
+                Ok(()) => {}
                 Err(e) => tracing::error!("Failed to deregister worker {}: {}", worker_id, e),
             }
 
@@ -98,7 +98,7 @@ pub async fn handle_worker_update(
                             .send(WorkerRegistryMsg::RunJob(job.request_id.clone()))
                             .await
                         {
-                            Ok(_) => {}
+                            Ok(()) => {}
                             Err(e) => tracing::error!(
                                 "Failed to reallocate job {}: {}",
                                 job.request_id,
@@ -130,11 +130,11 @@ pub async fn handle_worker_update(
                             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
                             .await;
                         match res {
-                            Ok(_) => {
+                            Ok(()) => {
                                 tracing::debug!("Reallocated request {} for retry", request_id);
                             }
                             Err(e) => {
-                                tracing::error!("Failed to reallocate job {}: {}", request_id, e)
+                                tracing::error!("Failed to reallocate job {}: {}", request_id, e);
                             }
                         }
                     }

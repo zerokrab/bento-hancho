@@ -8,6 +8,7 @@ use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
+use sqlx::types::Json;
 use std::sync::Arc;
 use tokio::spawn;
 use tokio::sync::mpsc::{Receiver, Sender};
@@ -39,7 +40,7 @@ impl JobQueue {
             params: JobParams::Stark {
                 image_id: reqs.img.clone(),
                 input_id: reqs.input.clone(),
-                assumptions: Default::default(),
+                assumptions: Json::default(),
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
             },
@@ -114,7 +115,7 @@ impl JobQueue {
         Ok(job.status)
     }
 
-    pub async fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
+    pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
         let db = self.db.clone();
         let registry_tx = self.registry_tx.clone();
 

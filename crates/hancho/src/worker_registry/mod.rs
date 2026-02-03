@@ -85,7 +85,7 @@ where
                 .start_monitor(worker_poll_interval_secs)
                 .await
             {
-                Ok(_) => {}
+                Ok(()) => {}
                 Err(e) => return Err(WorkerInitializationFailed(e)),
             }
 
@@ -101,13 +101,13 @@ where
         })
     }
 
-    pub async fn start_monitor(self: Arc<Self>, mut registry_rx: Receiver<WorkerRegistryMsg>) {
+    pub fn start_monitor(self: Arc<Self>, mut registry_rx: Receiver<WorkerRegistryMsg>) {
         spawn(async move {
             while let Some(update) = registry_rx.recv().await {
                 match update {
                     WorkerRegistryMsg::DeregisterWorker(worker_id) => {
                         match self.deregister_worker(&worker_id).await {
-                            Ok(_) => {}
+                            Ok(()) => {}
                             Err(e) => {
                                 tracing::error!("Failed to deregister worker {}: {}", worker_id, e);
                             }
@@ -115,13 +115,13 @@ where
                     }
                     WorkerRegistryMsg::RunJob(request_id) => {
                         match self.allocate_job(&request_id).await {
-                            Ok(_) => {}
+                            Ok(()) => {}
                             Err(e) => {
                                 tracing::error!(
                                     "Failed to handle RunJob message for request {}: {}",
                                     request_id,
                                     e
-                                )
+                                );
                             }
                         }
                     }
@@ -223,20 +223,17 @@ where
         &self,
         exclusions: Vec<WorkerId>,
     ) -> Result<String, WorkerRegistryErr> {
-        let worker_id = match self.get_worker_least_running_jobs(exclusions).await {
-            Some(id) => id,
-            None => {
-                tracing::warn!("No new workers available for job retry");
+        let worker_id = if let Some(id) = self.get_worker_least_running_jobs(exclusions).await {
+            id
+        } else {
+            tracing::warn!("No new workers available for job retry");
 
-                let id = self.get_worker_least_running_jobs(vec![]).await.ok_or(
-                    WorkerRegistryErr::InternalErr(anyhow!("Worker selection failed")),
-                )?;
-
-                id.clone()
-            }
+            self.get_worker_least_running_jobs(vec![]).await.ok_or(
+                WorkerRegistryErr::InternalErr(anyhow!("Worker selection failed")),
+            )?
         };
 
-        Ok(worker_id.clone())
+        Ok(worker_id)
     }
 
     pub async fn get_workers_stats(&self) -> Result<Vec<WorkerStats>, WorkerRegistryErr> {
@@ -266,15 +263,17 @@ where
 
         tracing::debug!("Selected worker {} for next job", worker_id);
 
-        let mut workers = self.workers.write().await;
+        let workers = self.workers.read().await;
         let worker = workers
-            .get_mut(&worker_id)
-            .ok_or(anyhow!("worker ID not found"))?;
+            .get(&worker_id)
+            .ok_or_else(|| anyhow!("worker ID not found"))?;
 
         let res = worker.run_job(request_id).await;
 
+        drop(workers);
+
         match res {
-            Ok(_) => {
+            Ok(()) => {
                 tracing::debug!(
                     "Successfully allocated request {} to worker {}",
                     request_id,
@@ -282,8 +281,7 @@ where
                 );
                 Ok(())
             }
-            Err(e @ WorkerErr::BentoApiConnectionFailed)
-            | Err(e @ WorkerErr::TaskDbConnectionFailed) => {
+            Err(e @ (WorkerErr::BentoApiConnectionFailed | WorkerErr::TaskDbConnectionFailed)) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
                     request_id,

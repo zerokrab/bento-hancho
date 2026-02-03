@@ -31,15 +31,15 @@ impl HanchoClient {
 
         let resp = self.client.put(url).json(&worker_cfg).send().await?;
 
-        if !resp.status().is_success() {
+        if resp.status().is_success() {
+            Ok(())
+        } else {
             Err(anyhow!(
                 "Registering worker {} failed. Status: {} Msg: {}",
                 worker_id,
                 resp.status(),
                 resp.text().await?
             ))
-        } else {
-            Ok(())
         }
     }
 

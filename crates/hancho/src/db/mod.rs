@@ -18,7 +18,7 @@ pub struct HanchoSQLiteDB {
 }
 
 impl HanchoSQLiteDB {
-    pub async fn new(db_path: &str) -> Result<HanchoSQLiteDB, HanchoDbErr> {
+    pub async fn new(db_path: &str) -> Result<Self, HanchoDbErr> {
         let opts = SqliteConnectOptions::from_str(db_path)?
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
             .create_if_missing(true)
@@ -28,12 +28,12 @@ impl HanchoSQLiteDB {
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 
-        Ok(HanchoSQLiteDB { pool })
+        Ok(Self { pool })
     }
 
     #[doc(hidden)]
-    pub fn from(pool: &SqlitePool) -> Result<HanchoSQLiteDB, HanchoDbErr> {
-        Ok(HanchoSQLiteDB { pool: pool.clone() })
+    pub fn from(pool: &SqlitePool) -> Result<Self, HanchoDbErr> {
+        Ok(Self { pool: pool.clone() })
     }
 
     pub async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {

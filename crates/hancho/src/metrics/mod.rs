@@ -13,6 +13,7 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    #[must_use]
     pub fn new() -> Self {
         let mut registry = <Registry>::default();
 

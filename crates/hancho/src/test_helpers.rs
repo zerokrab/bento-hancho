@@ -7,6 +7,7 @@ use crate::worker_registry::worker::WorkerConfig;
 use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use sqlx::types::Json;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 use tokio::sync::mpsc::Receiver;
@@ -42,16 +43,16 @@ where
 pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {
     let request = JobRequest {
         id: id.to_string(),
-        user_id: "".to_string(),
+        user_id: String::new(),
         state: BentoJobState::Running,
-        created_at: Default::default(),
+        created_at: DateTime::default(),
         last_updated: None,
         retries: 0,
         proof_type: ProofType::Stark,
         params: JobParams::Stark {
-            image_id: "".to_string(),
-            input_id: "".to_string(),
-            assumptions: Default::default(),
+            image_id: String::new(),
+            input_id: String::new(),
+            assumptions: Json::default(),
             exec_only: false,
             exec_cycle_limit: None,
         },
@@ -102,21 +103,20 @@ pub mod bento_api_mock {
     use workflow_common::{CompressType, ExecutorResp};
 
     pub struct MockBentoClient {
-        next_job_id: Mutex<VecDeque<BentoUuid>>,
-        next_stark_status: Mutex<HashMap<BentoUuid, VecDeque<SessionStatusRes>>>,
-        next_snark_status: Mutex<HashMap<BentoUuid, VecDeque<SnarkStatusRes>>>,
-        next_taskdb_job_state:
-            Mutex<HashMap<BentoUuid, VecDeque<Result<BentoJobState, WorkerErr>>>>,
-        next_taskdb_exec_stats: Mutex<HashMap<BentoUuid, VecDeque<ExecutorResp>>>,
+        job_ids: Mutex<VecDeque<BentoUuid>>,
+        stark_statuses: Mutex<HashMap<BentoUuid, VecDeque<SessionStatusRes>>>,
+        snark_statuses: Mutex<HashMap<BentoUuid, VecDeque<SnarkStatusRes>>>,
+        taskdb_job_states: Mutex<HashMap<BentoUuid, VecDeque<Result<BentoJobState, WorkerErr>>>>,
+        taskdb_exec_stats: Mutex<HashMap<BentoUuid, VecDeque<ExecutorResp>>>,
     }
 
     impl MockBentoClient {
         pub async fn set_next_job_id(&self, uuid: &BentoUuid) {
-            self.next_job_id.lock().await.push_back(uuid.clone());
+            self.job_ids.lock().await.push_back(uuid.clone());
         }
 
         pub async fn set_job_ids(&self, ids: Vec<BentoUuid>) {
-            let mut dq = self.next_job_id.lock().await;
+            let mut dq = self.job_ids.lock().await;
             ids.iter().for_each(|id| dq.push_back(id.clone()));
         }
         pub async fn set_next_stark_job_status(
@@ -124,30 +124,24 @@ pub mod bento_api_mock {
             job_id: &BentoUuid,
             status: SessionStatusRes,
         ) {
-            let mut map = self.next_stark_status.lock().await;
+            let mut map = self.stark_statuses.lock().await;
 
-            match map.contains_key(job_id) {
-                true => {
-                    let queue = map.get_mut(job_id).unwrap();
-                    queue.push_back(status);
-                }
-                false => {
-                    map.insert(job_id.clone(), VecDeque::from(vec![status]));
-                }
+            if map.contains_key(job_id) {
+                let queue = map.get_mut(job_id).unwrap();
+                queue.push_back(status);
+            } else {
+                map.insert(job_id.clone(), VecDeque::from(vec![status]));
             }
         }
 
         pub async fn set_next_snark_job_status(&self, job_id: &BentoUuid, status: SnarkStatusRes) {
-            let mut map = self.next_snark_status.lock().await;
+            let mut map = self.snark_statuses.lock().await;
 
-            match map.contains_key(job_id) {
-                true => {
-                    let queue = map.get_mut(job_id).unwrap();
-                    queue.push_back(status);
-                }
-                false => {
-                    map.insert(job_id.clone(), VecDeque::from(vec![status]));
-                }
+            if map.contains_key(job_id) {
+                let queue = map.get_mut(job_id).unwrap();
+                queue.push_back(status);
+            } else {
+                map.insert(job_id.clone(), VecDeque::from(vec![status]));
             }
         }
 
@@ -156,16 +150,13 @@ pub mod bento_api_mock {
             job_id: &BentoUuid,
             state: Result<BentoJobState, WorkerErr>,
         ) {
-            let mut map = self.next_taskdb_job_state.lock().await;
+            let mut map = self.taskdb_job_states.lock().await;
 
-            match map.contains_key(job_id) {
-                true => {
-                    let queue = map.get_mut(job_id).unwrap();
-                    queue.push_back(state);
-                }
-                false => {
-                    map.insert(job_id.clone(), VecDeque::from(vec![state]));
-                }
+            if map.contains_key(job_id) {
+                let queue = map.get_mut(job_id).unwrap();
+                queue.push_back(state);
+            } else {
+                map.insert(job_id.clone(), VecDeque::from(vec![state]));
             }
         }
 
@@ -174,38 +165,35 @@ pub mod bento_api_mock {
             job_id: &BentoUuid,
             states: Vec<Result<BentoJobState, WorkerErr>>,
         ) {
-            let mut map = self.next_taskdb_job_state.lock().await;
+            let mut map = self.taskdb_job_states.lock().await;
             map.insert(job_id.clone(), VecDeque::from(states));
         }
 
         pub async fn set_next_exec_stats(&self, job_id: &BentoUuid, segments: u64, cycles: u64) {
-            let mut map = self.next_taskdb_exec_stats.lock().await;
+            let mut map = self.taskdb_exec_stats.lock().await;
 
-            match map.contains_key(job_id) {
-                true => {
-                    let queue = map.get_mut(job_id).unwrap();
-                    queue.push_back(ExecutorResp {
+            if map.contains_key(job_id) {
+                let queue = map.get_mut(job_id).unwrap();
+                queue.push_back(ExecutorResp {
+                    segments,
+                    user_cycles: cycles,
+                    total_cycles: cycles,
+                    assumption_count: 0,
+                    povw_log_id: None,
+                    povw_job_number: None,
+                });
+            } else {
+                map.insert(
+                    job_id.clone(),
+                    VecDeque::from(vec![ExecutorResp {
                         segments,
                         user_cycles: cycles,
                         total_cycles: cycles,
                         assumption_count: 0,
                         povw_log_id: None,
                         povw_job_number: None,
-                    });
-                }
-                false => {
-                    map.insert(
-                        job_id.clone(),
-                        VecDeque::from(vec![ExecutorResp {
-                            segments,
-                            user_cycles: cycles,
-                            total_cycles: cycles,
-                            assumption_count: 0,
-                            povw_log_id: None,
-                            povw_job_number: None,
-                        }]),
-                    );
-                }
+                    }]),
+                );
             }
         }
     }
@@ -222,11 +210,11 @@ pub mod bento_api_mock {
             Self: Sized,
         {
             Ok(Self {
-                next_job_id: Mutex::new(VecDeque::new()),
-                next_stark_status: Mutex::new(HashMap::new()),
-                next_snark_status: Mutex::new(HashMap::new()),
-                next_taskdb_job_state: Mutex::new(HashMap::new()),
-                next_taskdb_exec_stats: Mutex::new(HashMap::new()),
+                job_ids: Mutex::new(VecDeque::new()),
+                stark_statuses: Mutex::new(HashMap::new()),
+                snark_statuses: Mutex::new(HashMap::new()),
+                taskdb_job_states: Mutex::new(HashMap::new()),
+                taskdb_exec_stats: Mutex::new(HashMap::new()),
             })
         }
 
@@ -235,7 +223,7 @@ pub mod bento_api_mock {
             _user_id: &str,
             _reqs: &ProofReq,
         ) -> Result<BentoUuid, WorkerErr> {
-            let mut ids = self.next_job_id.lock().await;
+            let mut ids = self.job_ids.lock().await;
             match ids.is_empty() {
                 true => Ok(Uuid::new_v4().to_string()),
                 false => Ok(ids.pop_front().unwrap()),
@@ -248,10 +236,11 @@ pub mod bento_api_mock {
             _compression: CompressType,
             _reqs: &SnarkReq,
         ) -> Result<BentoUuid, WorkerErr> {
-            let mut ids = self.next_job_id.lock().await;
-            match ids.is_empty() {
-                true => Ok(Uuid::new_v4().to_string()),
-                false => Ok(ids.pop_front().unwrap()),
+            let mut ids = self.job_ids.lock().await;
+            if ids.is_empty() {
+                Ok(Uuid::new_v4().to_string())
+            } else {
+                Ok(ids.pop_front().unwrap())
             }
         }
 
@@ -262,7 +251,7 @@ pub mod bento_api_mock {
         ) -> Result<JobStatus> {
             match proof_type {
                 ProofType::Stark => {
-                    let mut map = self.next_stark_status.lock().await;
+                    let mut map = self.stark_statuses.lock().await;
                     let queue = map.get_mut(_job_id).unwrap();
                     let status = queue.pop_front().ok_or_else(|| {
                         WorkerErr::InternalErr(anyhow!("No next job status in mock"))
@@ -270,7 +259,7 @@ pub mod bento_api_mock {
                     Ok(status.into())
                 }
                 ProofType::Snark => {
-                    let mut map = self.next_snark_status.lock().await;
+                    let mut map = self.snark_statuses.lock().await;
                     let queue = map.get_mut(_job_id).unwrap();
                     let status = queue.pop_front().ok_or_else(|| {
                         WorkerErr::InternalErr(anyhow!("No next job status in mock"))
@@ -284,7 +273,7 @@ pub mod bento_api_mock {
             &self,
             _job_id: &BentoUuid,
         ) -> Result<BentoJobState, WorkerErr> {
-            let mut map = self.next_taskdb_job_state.lock().await;
+            let mut map = self.taskdb_job_states.lock().await;
             let queue = map.get_mut(_job_id).unwrap();
             queue
                 .pop_front()
@@ -295,7 +284,7 @@ pub mod bento_api_mock {
             &self,
             _job_id: &BentoUuid,
         ) -> Result<ExecutorResp, WorkerErr> {
-            let mut map = self.next_taskdb_exec_stats.lock().await;
+            let mut map = self.taskdb_exec_stats.lock().await;
             let queue = map.get_mut(_job_id).unwrap();
             Ok(queue
                 .pop_front()

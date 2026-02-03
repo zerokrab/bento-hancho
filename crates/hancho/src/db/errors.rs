@@ -42,15 +42,15 @@ impl From<sqlx::Error> for HanchoDbErr {
         if let sqlx::Error::Database(ref db_err) = e {
             let msg = db_err.message().to_string();
             if msg.contains("database is locked") {
-                return HanchoDbErr::SqlDatabaseLocked(anyhow::anyhow!(msg));
+                return Self::SqlDatabaseLocked(anyhow::anyhow!(msg));
             }
             if db_err.is_unique_violation() {
-                return HanchoDbErr::SqlUniqueViolation(e);
+                return Self::SqlUniqueViolation(e);
             }
         }
         match e {
-            sqlx::Error::PoolTimedOut => HanchoDbErr::SqlPoolTimedOut(e),
-            _ => HanchoDbErr::SqlErr(e),
+            sqlx::Error::PoolTimedOut => Self::SqlPoolTimedOut(e),
+            _ => Self::SqlErr(e),
         }
     }
 }

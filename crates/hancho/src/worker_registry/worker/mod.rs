@@ -44,8 +44,8 @@ impl FromStr for WorkerState {
 impl Display for WorkerState {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            WorkerState::Online => write!(f, "Online"),
-            WorkerState::Offline => write!(f, "Offline"),
+            Self::Online => write!(f, "Online"),
+            Self::Offline => write!(f, "Offline"),
         }
     }
 }
@@ -214,7 +214,7 @@ impl<B: BentoAPI> Worker<B> {
                                 total_cycles: exec_stats.total_cycles as i32,
                             })
                             .await?;
-                    };
+                    }
 
                     let status_update = self
                         .bento_client
@@ -237,7 +237,7 @@ impl<B: BentoAPI> Worker<B> {
                             &self.cfg.id,
                             job.created_at,
                             exec_stats.total_cycles,
-                        )
+                        );
                     }
                 }
                 Ok(BentoJobState::Failed) => {
@@ -329,19 +329,16 @@ impl<B: BentoAPI> Worker<B> {
                     exec_cycle_limit,
                 };
 
-                let expected_by = if !exec_only {
-                    match self.db.get_exec_stats(&image_id, &input_id).await? {
-                        Some(stats) => Some(compute_expected_completion(
-                            Utc::now(),
-                            stats.total_cycles,
-                            self.cfg.max_cycles,
-                        )),
-                        _ => {
-                            tracing::warn!("No exec stats found for request {request_id}");
-                            None
-                        }
-                    }
+                let expected_by = if exec_only {
+                    None
+                } else if let Some(stats) = self.db.get_exec_stats(&image_id, &input_id).await? {
+                    Some(compute_expected_completion(
+                        Utc::now(),
+                        stats.total_cycles,
+                        self.cfg.max_cycles,
+                    ))
                 } else {
+                    tracing::warn!("No exec stats found for request {request_id}");
                     None
                 };
 
@@ -389,7 +386,7 @@ impl<B: BentoAPI> Worker<B> {
         }
     }
 
-    pub async fn shutdown(self: Arc<Worker<B>>) -> Result<(), WorkerErr> {
+    pub async fn shutdown(self: Arc<Self>) -> Result<(), WorkerErr> {
         tracing::debug!("Shutting down worker {}", self.cfg.id);
         self.monitor_cancel
             .lock()
@@ -408,7 +405,7 @@ fn compute_expected_completion(
     job_cycles: i32,
     worker_cycle_capacity: u32,
 ) -> DateTime<Utc> {
-    let duration = job_cycles as f64 / worker_cycle_capacity as f64;
+    let duration = f64::from(job_cycles) / f64::from(worker_cycle_capacity);
     start_time + Duration::from_secs_f64(duration)
 }
 

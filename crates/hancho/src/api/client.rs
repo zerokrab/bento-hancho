@@ -1,4 +1,4 @@
-use crate::api::admin_api::{WORKER_REGISTER_PATH, WORKER_STATS_PATH};
+use crate::api::worker_api::{WORKER_REGISTER_PATH, WORKER_STATS_PATH};
 use crate::worker_registry::WorkerStats;
 use anyhow::{Context, anyhow};
 use reqwest::Url;

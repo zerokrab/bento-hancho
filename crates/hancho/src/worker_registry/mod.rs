@@ -38,7 +38,9 @@ pub struct WorkerStats {
 
 #[derive(Debug, PartialEq)]
 pub enum WorkerRegistryMsg {
+    // Initiate a job to fulfill the request on an available worker.
     RunJob(JobRequestId),
+    // Mark a worker as `Offline`, don't allocate future jobs
     DeregisterWorker(WorkerId),
 }
 
@@ -179,7 +181,7 @@ where
         Ok(())
     }
 
-    async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
+    pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers
             .write()
@@ -187,7 +189,10 @@ where
             .remove(worker_id)
             .ok_or(WorkerRegistryErr::WorkerDoesNotExist(worker_id.clone()))?;
 
-        worker.shutdown().await?;
+        match worker.shutdown().await {
+            Ok(()) => {},
+            Err(e) => tracing::error!("Worker {worker_id} shutdown failed: {e}"),
+        }
 
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
@@ -254,7 +259,7 @@ where
         Ok(stats)
     }
 
-    pub async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+    async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();

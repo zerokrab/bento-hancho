@@ -17,7 +17,7 @@ use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
-pub mod admin_api;
+pub mod worker_api;
 pub mod client;
 mod rest_api;
 
@@ -119,10 +119,10 @@ pub async fn run(
         .context("Failed to bind a TCP listener")?;
 
     let rest_api_router = rest_api::router(app_state.clone());
-    let admin_router = admin_api::router(app_state.clone());
+    let worker_router = worker_api::router(app_state.clone());
 
     let router = rest_api_router
-        .merge(admin_router)
+        .merge(worker_router)
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             app_state.clone(),

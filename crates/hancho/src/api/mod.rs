@@ -17,9 +17,9 @@ use workflow_common::SNARK_RETRIES_DEFAULT;
 use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
-pub mod worker_api;
 pub mod client;
 mod rest_api;
+pub mod worker_api;
 
 #[derive(Args, Debug)]
 pub struct ApiArgs {

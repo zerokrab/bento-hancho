@@ -135,34 +135,21 @@ where
         id: &WorkerId,
         config: &WorkerConfig,
     ) -> Result<(), WorkerRegistryErr> {
-        match self.db.get_worker_state(id).await {
-            Ok(WorkerState::Online) => {
-                tracing::info!(
-                    "Worker with id {} is already registered, updating config",
-                    id
-                );
+        // If worker is already online, just update their config
+        if let Some(worker) = self.workers.write().await.get_mut(id) {
+            worker.clone().update_config(config.clone()).await?;
+            self.db.upsert_worker(id, config).await?;
 
-                let workers = self.workers.read().await;
-                let worker = workers
-                    .get(id)
-                    .ok_or(WorkerRegistryErr::WorkerDoesNotExist(id.clone()))?;
+            tracing::info!(
+                "Re-registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
+                id,
+                config.api_url,
+                config.taskdb_url,
+                config.max_cycles
+            );
 
-                worker.clone().update_config(config.clone()).await?;
-
-                return Ok(());
-            }
-            Ok(WorkerState::Offline) => {
-                // Change state in db and proceed
-                self.db.update_worker_state(id, WorkerState::Online).await?;
-            }
-            Err(HanchoDbErr::WorkerNotFound(_)) => {
-                // Insert into db and proceed
-                self.db.insert_worker(id, config).await?;
-            }
-            Err(e) => return Err(e.into()),
+            return Ok(());
         }
-
-        let worker_metrics = self.metrics.clone();
 
         let worker = Arc::new(
             Worker::new(
@@ -170,7 +157,7 @@ where
                 config,
                 self.db.clone(),
                 self.queue_tx.clone(),
-                worker_metrics,
+                self.metrics.clone(),
             )
             .await?,
         );
@@ -405,7 +392,7 @@ mod tests {
             taskdb_url: "postgresql://".to_string(),
             max_cycles: 100,
         };
-        db.insert_worker(&worker_id, &config).await?;
+        db.upsert_worker(&worker_id, &config).await?;
 
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
@@ -432,10 +419,10 @@ mod tests {
             WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
 
         let worker1_id = "worker1".to_string();
-        let worker1 = init_worker(&worker1_id, &registry).await?;
+        init_worker(&worker1_id, &registry).await?;
 
         let worker2_id = "worker2".to_string();
-        let worker2 = init_worker(&worker2_id, &registry).await?;
+        init_worker(&worker2_id, &registry).await?;
 
         init_job_request("request1", db.clone()).await?;
         init_worker_job(

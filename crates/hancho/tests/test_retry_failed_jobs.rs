@@ -4,10 +4,10 @@ use crate::common::jobs::wait_for_request_status_change;
 use crate::common::setup_test;
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
+use hancho::db::types::BentoUuid;
 use hancho::db::types::{BentoJobState, JobStatus};
-use hancho::db::types::{BentoUuid, WorkerId};
 use hancho::mock_uuid;
-use hancho::test_helpers::init_worker;
+use hancho::test_helpers::init_worker_registry;
 use hancho::worker_registry::worker::errors::WorkerErr;
 use std::array;
 
@@ -15,10 +15,8 @@ use std::array;
 async fn test_retry_failed_state_job() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker1_id = WorkerId::from("worker1");
-    init_worker(&worker1_id, &ctx.worker_registry).await?;
-    let worker2_id = WorkerId::from("worker2");
-    init_worker(&worker2_id, &ctx.worker_registry).await?;
+    init_worker_registry(1, &ctx.worker_registry).await?;
+    init_worker_registry(2, &ctx.worker_registry).await?;
 
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
@@ -122,10 +120,8 @@ async fn test_retry_failed_state_job() -> Result<()> {
 async fn test_retry_on_bento_connection_fail() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker1_id = WorkerId::from("worker1");
-    init_worker(&worker1_id, &ctx.worker_registry).await?;
-    let worker2_id = WorkerId::from("worker2");
-    init_worker(&worker2_id, &ctx.worker_registry).await?;
+    let (worker1_id, _) = init_worker_registry(1, &ctx.worker_registry).await?;
+    let (worker2_id, _) = init_worker_registry(2, &ctx.worker_registry).await?;
 
     let reqs = ProofReq {
         img: "".to_string(),
@@ -143,7 +139,7 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
         .workers
         .read()
         .await
-        .get("worker1")
+        .get(&worker1_id)
         .unwrap()
         .bento_client
         .clone();
@@ -163,7 +159,7 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
         .workers
         .read()
         .await
-        .get("worker2")
+        .get(&worker2_id)
         .unwrap()
         .bento_client
         .clone();
@@ -217,10 +213,7 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
 async fn test_retry_on_job_timeout() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker1_id = WorkerId::from("worker1");
-    init_worker(&worker1_id, &ctx.worker_registry).await?;
-    let worker2_id = WorkerId::from("worker2");
-    init_worker(&worker2_id, &ctx.worker_registry).await?;
+    let (worker1_id, _) = init_worker_registry(1, &ctx.worker_registry).await?;
 
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
@@ -241,7 +234,7 @@ async fn test_retry_on_job_timeout() -> Result<()> {
         .workers
         .read()
         .await
-        .get("worker1")
+        .get(&worker1_id)
         .unwrap()
         .bento_client
         .clone();

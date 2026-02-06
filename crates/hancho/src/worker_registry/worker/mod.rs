@@ -100,12 +100,11 @@ impl<B: BentoAPI> Worker<B> {
         job_updates: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, WorkerErr> {
-        let bento_api =
-            Arc::new(B::new(&id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
+        let bento_api = Arc::new(B::new(id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
 
         if let Some(metrics) = &metrics {
             metrics.inc_worker_count();
-            metrics.set_expected_cycles(&id, cfg.max_cycles);
+            metrics.set_expected_cycles(id, cfg.max_cycles);
         }
 
         Ok(Self {

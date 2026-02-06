@@ -4,17 +4,16 @@ use crate::common::jobs::wait_for_request_status_change;
 use crate::common::setup_test;
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
-use hancho::db::types::{BentoJobState, BentoUuid, JobStatus, WorkerId};
+use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
 use hancho::mock_uuid;
-use hancho::test_helpers::init_worker;
+use hancho::test_helpers::init_worker_registry;
 use workflow_common::CompressType;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_create_stark_job() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker_id = WorkerId::from("worker1");
-    init_worker(&worker_id, &ctx.worker_registry).await?;
+    init_worker_registry(1, &ctx.worker_registry).await?;
 
     let reqs = ProofReq {
         img: "".to_string(),
@@ -83,8 +82,7 @@ async fn test_create_stark_job() -> Result<()> {
 async fn test_create_stark_job_exec_only() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker_id = WorkerId::from("worker1");
-    init_worker(&worker_id, &ctx.worker_registry).await?;
+    init_worker_registry(1, &ctx.worker_registry).await?;
 
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
@@ -209,8 +207,7 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
 async fn test_create_snark_job() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker_id = WorkerId::from("worker1");
-    init_worker(&worker_id, &ctx.worker_registry).await?;
+    init_worker_registry(1, &ctx.worker_registry).await?;
 
     let job_id = mock_uuid!(1);
 
@@ -272,8 +269,7 @@ async fn test_create_snark_job() -> Result<()> {
 async fn test_create_snark_blake3_job() -> Result<()> {
     let ctx = setup_test().await?;
 
-    let worker_id = WorkerId::from("worker1");
-    init_worker(&worker_id, &ctx.worker_registry).await?;
+    init_worker_registry(1, &ctx.worker_registry).await?;
 
     let job_id = mock_uuid!(1);
 

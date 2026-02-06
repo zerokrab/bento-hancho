@@ -156,7 +156,9 @@ mod tests {
     use crate::db::types::BentoUuid;
     use crate::job_queue::tests::setup_test;
     use crate::mock_uuid;
-    use crate::test_helpers::{init_job_request, init_worker, init_worker_job, wait_for_channel};
+    use crate::test_helpers::{
+        init_job_request, init_worker_job, init_worker_registry, wait_for_channel,
+    };
     use anyhow::Result;
     use sqlx::SqlitePool;
 
@@ -193,8 +195,7 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-        let worker_id = WorkerId::from("worker1");
-        init_worker(&worker_id, &registry).await?;
+        init_worker_registry(1, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 
@@ -233,7 +234,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         let worker_id = WorkerId::from("worker1");
-        init_worker(&worker_id, &registry).await?;
+        init_worker_registry(1, &registry).await?;
         let request = init_job_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
@@ -279,10 +280,8 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(10);
 
-        let worker1_id = WorkerId::from("worker1");
-        init_worker(&worker1_id, &registry).await?;
-        let worker2_id = WorkerId::from("worker2");
-        init_worker(&worker2_id, &registry).await?;
+        let (worker1_id, _) = init_worker_registry(1, &registry).await?;
+        let (_, _) = init_worker_registry(2, &registry).await?;
 
         let request1 = init_job_request("request1", db.clone()).await?;
         let request2 = init_job_request("request2", db.clone()).await?;
@@ -323,7 +322,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
         let worker_id = WorkerId::from("worker1");
-        init_worker(&worker_id, &registry).await?;
+        init_worker_registry(1, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 
@@ -347,7 +346,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
         let worker_id = WorkerId::from("worker1");
-        init_worker(&worker_id, &registry).await?;
+        init_worker_registry(1, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 

@@ -24,19 +24,37 @@ pub fn init_logger() {
             .ok();
     });
 }
-pub async fn init_worker<B>(id: &WorkerId, register: &WorkerRegistry<B>) -> Result<WorkerConfig>
+
+pub async fn init_worker_db(id: u32, db: &HanchoSQLiteDB) -> Result<(WorkerId, WorkerConfig)> {
+    let worker_id = WorkerId::from(format!("worker{id}"));
+    let config = WorkerConfig {
+        api_url: format!("http://worker{id}"),
+        taskdb_url: format!("postgresql://worker{id}"),
+        max_cycles: 1000,
+    };
+
+    db.upsert_worker(&worker_id, &config).await?;
+
+    Ok((worker_id, config))
+}
+
+pub async fn init_worker_registry<B>(
+    id: u32,
+    register: &WorkerRegistry<B>,
+) -> Result<(WorkerId, WorkerConfig)>
 where
     B: BentoAPI,
 {
+    let worker_id = WorkerId::from(format!("worker{id}"));
     let config = WorkerConfig {
         api_url: format!("http://{id}"),
         taskdb_url: format!("postgresql://{id}"),
         max_cycles: 1000,
     };
 
-    register.register_worker(id, &config).await?;
+    register.register_worker(&worker_id, &config).await?;
 
-    Ok(config)
+    Ok((worker_id, config))
 }
 
 pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {

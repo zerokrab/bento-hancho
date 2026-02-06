@@ -168,6 +168,7 @@ where
             .await?;
 
         self.workers.write().await.insert(id.clone(), worker);
+        self.db.upsert_worker(id, config).await?;
 
         tracing::info!(
             "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
@@ -316,7 +317,7 @@ mod tests {
     use crate::db::types::BentoUuid;
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
-    use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
+    use crate::test_helpers::{init_job_request, init_worker_job, init_worker_registry};
     use anyhow::Result;
     use sqlx::SqlitePool;
     use std::time::Duration;
@@ -334,21 +335,14 @@ mod tests {
         )
         .await?;
 
-        let worker_id = "worker1".to_string();
-        let config = WorkerConfig {
-            api_url: "http://".to_string(),
-            taskdb_url: "postgresql://".to_string(),
-            max_cycles: 1000,
-        };
-
         // Register a brand new worker
-        registry.register_worker(&worker_id, &config).await?;
+        let (worker_id, _) = init_worker_registry(1, &registry).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
         assert_eq!(workers.first().unwrap().0, worker_id);
 
         // Re-registering the same worker should not fail
-        registry.register_worker(&worker_id, &config).await?;
+        let (_, _) = init_worker_registry(1, &registry).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
 
@@ -418,11 +412,8 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> =
             WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
 
-        let worker1_id = "worker1".to_string();
-        init_worker(&worker1_id, &registry).await?;
-
-        let worker2_id = "worker2".to_string();
-        init_worker(&worker2_id, &registry).await?;
+        let (worker1_id, _) = init_worker_registry(1, &registry).await?;
+        let (worker2_id, _) = init_worker_registry(2, &registry).await?;
 
         init_job_request("request1", db.clone()).await?;
         init_worker_job(

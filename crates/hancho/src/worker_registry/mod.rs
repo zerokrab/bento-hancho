@@ -3,9 +3,6 @@ use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::WorkerRegistryErr::{
-    WorkerAlreadyRegistered, WorkerInitializationFailed,
-};
 use crate::worker_registry::worker::api::BentoAPI;
 use crate::worker_registry::worker::errors::WorkerErr;
 use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerState};
@@ -32,13 +29,16 @@ pub struct WorkerRegistry<B: BentoAPI> {
 
 #[derive(Serialize, Deserialize)]
 pub struct WorkerStats {
+    pub id: WorkerId,
     pub cfg: WorkerConfig,
     pub running_jobs: Vec<JobRequestId>,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum WorkerRegistryMsg {
+    // Initiate a job to fulfill the request on an available worker.
     RunJob(JobRequestId),
+    // Mark a worker as `Offline`, don't allocate future jobs
     DeregisterWorker(WorkerId),
 }
 
@@ -74,11 +74,11 @@ where
 
         let configs = db.get_all_worker_configs().await?;
 
-        for cfg in configs {
-            let id = cfg.id.clone();
+        for (id, cfg) in configs {
             let worker_metrics = metrics.clone();
-            let worker =
-                Arc::new(Worker::new(&cfg, db.clone(), queue_tx.clone(), worker_metrics).await?);
+            let worker = Arc::new(
+                Worker::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await?,
+            );
 
             match worker
                 .clone()
@@ -86,7 +86,7 @@ where
                 .await
             {
                 Ok(()) => {}
-                Err(e) => return Err(WorkerInitializationFailed(e)),
+                Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
             }
 
             map.write().await.insert(id, worker);
@@ -130,33 +130,34 @@ where
         });
     }
 
-    pub async fn register_worker(&self, config: &WorkerConfig) -> Result<(), WorkerRegistryErr> {
-        match self.db.get_worker_state(&config.id).await {
-            Ok(WorkerState::Online) => {
-                tracing::error!("Worker with id {} is already registered", config.id);
-                return Err(WorkerAlreadyRegistered(config.id.clone()));
-            }
-            Ok(WorkerState::Offline) => {
-                // Change state in db and proceed
-                self.db
-                    .update_worker_state(&config.id, WorkerState::Online)
-                    .await?;
-            }
-            Err(HanchoDbErr::WorkerNotFound(_)) => {
-                // Insert into db and proceed
-                self.db.insert_worker(config).await?;
-            }
-            Err(e) => return Err(e.into()),
-        }
+    pub async fn register_worker(
+        &self,
+        id: &WorkerId,
+        config: &WorkerConfig,
+    ) -> Result<(), WorkerRegistryErr> {
+        // If worker is already online, just update their config
+        if let Some(worker) = self.workers.write().await.get_mut(id) {
+            worker.clone().update_config(config.clone()).await?;
+            self.db.upsert_worker(id, config).await?;
 
-        let worker_metrics = self.metrics.clone();
+            tracing::info!(
+                "Re-registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
+                id,
+                config.api_url,
+                config.taskdb_url,
+                config.max_cycles
+            );
+
+            return Ok(());
+        }
 
         let worker = Arc::new(
             Worker::new(
+                id,
                 config,
                 self.db.clone(),
                 self.queue_tx.clone(),
-                worker_metrics,
+                self.metrics.clone(),
             )
             .await?,
         );
@@ -166,11 +167,12 @@ where
             .start_monitor(self.worker_poll_interval_secs)
             .await?;
 
-        self.workers.write().await.insert(config.id.clone(), worker);
+        self.workers.write().await.insert(id.clone(), worker);
+        self.db.upsert_worker(id, config).await?;
 
-        tracing::debug!(
+        tracing::info!(
             "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-            config.id,
+            id,
             config.api_url,
             config.taskdb_url,
             config.max_cycles
@@ -179,7 +181,7 @@ where
         Ok(())
     }
 
-    async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
+    pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers
             .write()
@@ -187,7 +189,10 @@ where
             .remove(worker_id)
             .ok_or(WorkerRegistryErr::WorkerDoesNotExist(worker_id.clone()))?;
 
-        worker.shutdown().await?;
+        match worker.shutdown().await {
+            Ok(()) => {}
+            Err(e) => tracing::error!("Worker {worker_id} shutdown failed: {e}"),
+        }
 
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
@@ -197,7 +202,7 @@ where
             metrics.dec_worker_count();
         }
 
-        tracing::debug!("Deregistered worker {}", worker_id);
+        tracing::info!("Deregistered worker {}", worker_id);
         Ok(())
     }
 
@@ -238,12 +243,13 @@ where
 
     pub async fn get_workers_stats(&self) -> Result<Vec<WorkerStats>, WorkerRegistryErr> {
         let mut stats = vec![];
-        for cfg in self.db.get_all_worker_configs().await? {
+        for (id, cfg) in self.db.get_all_worker_configs().await? {
             stats.push(WorkerStats {
+                id: id.clone(),
                 cfg: cfg.clone(),
                 running_jobs: self
                     .db
-                    .get_running_worker_jobs(&cfg.id)
+                    .get_running_worker_jobs(&id)
                     .await?
                     .iter()
                     .map(|w| w.request_id.clone())
@@ -254,7 +260,7 @@ where
         Ok(stats)
     }
 
-    pub async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+    async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();
@@ -311,7 +317,7 @@ mod tests {
     use crate::db::types::BentoUuid;
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
-    use crate::test_helpers::{init_job_request, init_worker, init_worker_job};
+    use crate::test_helpers::{init_job_request, init_worker_job, init_worker_registry};
     use anyhow::Result;
     use sqlx::SqlitePool;
     use std::time::Duration;
@@ -329,43 +335,44 @@ mod tests {
         )
         .await?;
 
-        let config = WorkerConfig {
-            id: "worker1".to_string(),
-            api_url: "http://".to_string(),
-            taskdb_url: "postgresql://".to_string(),
-            max_cycles: 1000,
-        };
-
         // Register a brand new worker
-        registry.register_worker(&config).await?;
+        let (worker_id, _) = init_worker_registry(1, &registry).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
-        assert_eq!(workers.first().unwrap().id, config.id);
+        assert_eq!(workers.first().unwrap().0, worker_id);
 
-        // Re-registering the same worker should fail
-        let res = registry.register_worker(&config).await;
-        match res {
-            Err(WorkerAlreadyRegistered(_)) => {}
-            _ => panic!("Expected WorkerAlreadyRegistered error, got {:?}", res),
-        }
+        // Re-registering the same worker should not fail
+        let (_, _) = init_worker_registry(1, &registry).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
 
-        // Deregister a worker should remove take it offline, but keep it in the db
-        registry.deregister_worker(&config.id).await?;
+        // Re-registering the same worker with new config should update config
+        let new_config = WorkerConfig {
+            api_url: "http://new".to_string(),
+            taskdb_url: "postgresql://new".to_string(),
+            max_cycles: 10,
+        };
+        registry.register_worker(&worker_id, &new_config).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
-        let state = db.get_worker_state(&config.id).await?;
+        let config = db.get_worker_config(&worker_id).await?;
+        assert_eq!(config, new_config);
+
+        // Deregister a worker should take it offline, but keep it in the db
+        registry.deregister_worker(&worker_id).await?;
+        let workers = db.get_all_worker_configs().await?;
+        assert_eq!(workers.len(), 1);
+        let state = db.get_worker_state(&worker_id).await?;
         assert_eq!(state, WorkerState::Offline);
 
         // Registering a previously registered (offline) worker should succeed
-        registry.register_worker(&config).await?;
+        registry.register_worker(&worker_id, &config).await?;
         let workers = db.get_all_worker_configs().await?;
         assert_eq!(workers.len(), 1);
-        let state = db.get_worker_state(&config.id).await?;
+        let state = db.get_worker_state(&worker_id).await?;
         assert_eq!(state, WorkerState::Online);
 
-        registry.deregister_worker(&config.id).await?;
+        registry.deregister_worker(&worker_id).await?;
 
         Ok(())
     }
@@ -373,13 +380,13 @@ mod tests {
     #[sqlx::test]
     async fn load_workers_on_startup(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
+        let worker_id = "worker1".to_string();
         let config = WorkerConfig {
-            id: "worker1".to_string(),
             api_url: "http://".to_string(),
             taskdb_url: "postgresql://".to_string(),
             max_cycles: 100,
         };
-        db.insert_worker(&config).await?;
+        db.upsert_worker(&worker_id, &config).await?;
 
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
@@ -393,7 +400,7 @@ mod tests {
         let map = registry.workers.read().await;
         let worker = map.get("worker1").unwrap();
 
-        assert_eq!(worker.cfg, config);
+        assert_eq!(*worker.cfg.read().await, config);
 
         Ok(())
     }
@@ -405,12 +412,12 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> =
             WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
 
-        let worker1 = init_worker("worker1", &registry).await?;
-        let worker2 = init_worker("worker2", &registry).await?;
+        let (worker1_id, _) = init_worker_registry(1, &registry).await?;
+        let (worker2_id, _) = init_worker_registry(2, &registry).await?;
 
         init_job_request("request1", db.clone()).await?;
         init_worker_job(
-            &worker1.id,
+            &worker1_id,
             &String::from("request1"),
             &mock_uuid!(1),
             db.clone(),
@@ -419,15 +426,15 @@ mod tests {
         .await?;
 
         let res = registry.select_available_worker(vec![]).await?;
-        assert_eq!(res, worker2.id);
+        assert_eq!(res, worker2_id);
 
         let res = registry
-            .select_available_worker(vec![worker2.id.clone()])
+            .select_available_worker(vec![worker2_id.clone()])
             .await?;
-        assert_eq!(res, worker1.id);
+        assert_eq!(res, worker1_id);
 
         init_worker_job(
-            &worker1.id,
+            &worker1_id,
             &JobRequestId::from("request1"),
             &mock_uuid!(2),
             db.clone(),
@@ -435,7 +442,7 @@ mod tests {
         )
         .await?;
         init_worker_job(
-            &worker2.id,
+            &worker2_id,
             &JobRequestId::from("request1"),
             &mock_uuid!(3),
             db.clone(),
@@ -444,9 +451,9 @@ mod tests {
         .await?;
 
         let res = registry
-            .select_available_worker(vec![worker1.id.clone(), worker2.id.clone()])
+            .select_available_worker(vec![worker1_id.clone(), worker2_id.clone()])
             .await?;
-        assert_eq!(res, worker2.id);
+        assert_eq!(res, worker2_id);
 
         Ok(())
     }

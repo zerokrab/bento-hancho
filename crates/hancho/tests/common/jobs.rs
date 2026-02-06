@@ -22,7 +22,7 @@ async fn find_worker_running_job(
 
     for s in stats {
         if s.running_jobs.contains(&job_id) {
-            return Ok(s.cfg.id.clone());
+            return Ok(s.id.clone());
         }
     }
 

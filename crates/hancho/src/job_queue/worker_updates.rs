@@ -193,7 +193,8 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-        init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 
@@ -231,7 +232,8 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
-        let worker = init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
         let request = init_job_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
@@ -239,7 +241,7 @@ mod tests {
 
         for i in 0..MAX_RETRIES {
             init_worker_job(
-                &worker.id,
+                &worker_id,
                 &request.id,
                 &mock_uuid!(i + 1),
                 db.clone(),
@@ -277,17 +279,19 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(10);
 
-        let worker1 = init_worker("worker1", &registry).await?;
-        let _ = init_worker("worker2", &registry).await?;
+        let worker1_id = WorkerId::from("worker1");
+        init_worker(&worker1_id, &registry).await?;
+        let worker2_id = WorkerId::from("worker2");
+        init_worker(&worker2_id, &registry).await?;
 
         let request1 = init_job_request("request1", db.clone()).await?;
         let request2 = init_job_request("request2", db.clone()).await?;
 
-        init_worker_job(&worker1.id, &request1.id, &mock_uuid!(1), db.clone(), None).await?;
-        init_worker_job(&worker1.id, &request2.id, &mock_uuid!(2), db.clone(), None).await?;
+        init_worker_job(&worker1_id, &request1.id, &mock_uuid!(1), db.clone(), None).await?;
+        init_worker_job(&worker1_id, &request2.id, &mock_uuid!(2), db.clone(), None).await?;
 
         handle_worker_update(
-            &JobQueueMsg::WorkerOffline(worker1.id.clone()),
+            &JobQueueMsg::WorkerOffline(worker1_id.clone()),
             db.clone(),
             tx,
         )
@@ -296,7 +300,7 @@ mod tests {
         let msg = wait_for_channel(&mut rx).await?;
         assert_eq!(
             msg,
-            Some(WorkerRegistryMsg::DeregisterWorker(worker1.id.clone()))
+            Some(WorkerRegistryMsg::DeregisterWorker(worker1_id.clone()))
         );
 
         let msg = wait_for_channel(&mut rx).await?;
@@ -307,7 +311,7 @@ mod tests {
 
         assert!(rx.is_empty());
 
-        let worker1_jobs = db.get_running_worker_jobs(&worker1.id).await?;
+        let worker1_jobs = db.get_running_worker_jobs(&worker1_id).await?;
         assert_eq!(worker1_jobs.len(), 0);
 
         Ok(())
@@ -318,11 +322,12 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-        let worker = init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 
-        init_worker_job(&worker.id, &request.id, &mock_uuid!(1), db.clone(), None).await?;
+        init_worker_job(&worker_id, &request.id, &mock_uuid!(1), db.clone(), None).await?;
 
         handle_worker_update(&JobQueueMsg::JobTimeout(request.id.clone()), db.clone(), tx).await;
 
@@ -341,13 +346,14 @@ mod tests {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
 
-        let worker = init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
 
         let request = init_job_request("request1", db.clone()).await?;
 
         for i in 0..MAX_RETRIES {
             init_worker_job(
-                &worker.id,
+                &worker_id,
                 &request.id,
                 &mock_uuid!(i + 1),
                 db.clone(),

@@ -133,6 +133,7 @@ impl JobQueue {
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
+    use crate::db::types::WorkerId;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{init_logger, init_worker};
     use crate::worker_registry::WorkerRegistry;
@@ -167,7 +168,8 @@ mod tests {
     async fn create_stark_job(pool: SqlitePool) -> Result<()> {
         let (db, registry, queue, mut registry_rx) = setup_test(pool).await?;
 
-        init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
 
         let reqs = ProofReq {
             img: "".to_string(),
@@ -191,7 +193,8 @@ mod tests {
     async fn create_snark_job(pool: SqlitePool) -> Result<()> {
         let (db, registry, queue, mut registry_rx) = setup_test(pool).await?;
 
-        init_worker("worker1", &registry).await?;
+        let worker_id = WorkerId::from("worker1");
+        init_worker(&worker_id, &registry).await?;
 
         let reqs = SnarkReq {
             session_id: "".to_string(),

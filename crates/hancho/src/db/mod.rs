@@ -36,21 +36,25 @@ impl HanchoSQLiteDB {
         Ok(Self { pool: pool.clone() })
     }
 
-    pub async fn insert_worker(&self, config: &WorkerConfig) -> Result<(), HanchoDbErr> {
+    pub async fn insert_worker(
+        &self,
+        id: &WorkerId,
+        config: &WorkerConfig,
+    ) -> Result<(), HanchoDbErr> {
         let res: Option<WorkerConfig> =
             sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers WHERE id = $1")
-                .bind(&config.id)
+                .bind(&id)
                 .fetch_optional(&self.pool)
                 .await?;
 
         if res.is_some() {
-            return Err(HanchoDbErr::WorkerAlreadyExists(config.id.to_string()));
+            return Err(HanchoDbErr::WorkerAlreadyExists(id.clone()));
         }
 
         sqlx::query(
             "INSERT INTO workers (id, state, api_url, taskdb_url, max_cycles) VALUES ($1, $2, $3, $4, $5)",
         )
-        .bind(&config.id)
+        .bind(&id)
         .bind(&WorkerState::Online)
         .bind(&config.api_url)
         .bind(&config.taskdb_url)
@@ -108,11 +112,32 @@ impl HanchoSQLiteDB {
         }
     }
 
-    pub async fn get_all_worker_configs(&self) -> Result<Vec<WorkerConfig>, HanchoDbErr> {
-        let res: Vec<WorkerConfig> =
-            sqlx::query_as("SELECT id, api_url, taskdb_url, max_cycles FROM workers")
+    pub async fn get_all_worker_configs(
+        &self,
+    ) -> Result<Vec<(WorkerId, WorkerConfig)>, HanchoDbErr> {
+        let rows: Vec<SqliteRow> =
+            sqlx::query("SELECT id, api_url, taskdb_url, max_cycles FROM workers")
                 .fetch_all(&self.pool)
                 .await?;
+
+        let res: Vec<(WorkerId, WorkerConfig)> = rows
+            .into_iter()
+            .map(|row| {
+                let id: WorkerId = row.try_get("id")?;
+                let api_url: String = row.try_get("api_url")?;
+                let taskdb_url: String = row.try_get("taskdb_url")?;
+                let max_cycles: u32 = row.try_get("max_cycles")?;
+
+                Ok((
+                    id,
+                    WorkerConfig {
+                        api_url,
+                        taskdb_url,
+                        max_cycles,
+                    },
+                ))
+            })
+            .collect::<Result<_, HanchoDbErr>>()?;
 
         Ok(res)
     }
@@ -336,7 +361,7 @@ impl HanchoSQLiteDB {
 mod tests {
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::{
-        BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, ProofType,
+        BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, ProofType, WorkerId,
     };
     use crate::test_helpers::init_logger;
     use crate::worker_registry::worker::{WorkerConfig, WorkerState};
@@ -345,13 +370,15 @@ mod tests {
     use sqlx::SqlitePool;
     use std::str::FromStr;
 
-    fn create_worker_config(id: u32) -> WorkerConfig {
-        WorkerConfig {
-            id: format!("worker{id}"),
-            api_url: format!("http://worker{id}"),
-            taskdb_url: format!("postgresql://worker{id}"),
-            max_cycles: 1000,
-        }
+    fn create_worker_config(id: u32) -> (WorkerId, WorkerConfig) {
+        (
+            format!("worker{id}"),
+            WorkerConfig {
+                api_url: format!("http://worker{id}"),
+                taskdb_url: format!("postgresql://worker{id}"),
+                max_cycles: 1000,
+            },
+        )
     }
 
     fn create_job_request(id: &str) -> JobRequest {
@@ -387,13 +414,13 @@ mod tests {
 
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        let worker2 = create_worker_config(2);
+        let (worker1_id, worker1) = create_worker_config(1);
+        let (worker2_id, worker2) = create_worker_config(2);
 
-        db.insert_worker(&worker1).await?;
-        db.insert_worker(&worker2).await?;
+        db.insert_worker(&worker1_id, &worker1).await?;
+        db.insert_worker(&worker2_id, &worker2).await?;
 
-        let res = db.get_worker_config(&worker1.id).await?;
+        let res = db.get_worker_config(&worker1_id).await?;
         assert_eq!(res, worker1);
 
         let workers = db.get_all_worker_configs().await?;
@@ -406,17 +433,17 @@ mod tests {
     async fn update_worker_state(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
+        let (worker1_id, worker1) = create_worker_config(1);
 
-        db.insert_worker(&worker1).await?;
+        db.insert_worker(&worker1_id, &worker1).await?;
 
-        let res = db.get_worker_state(&worker1.id).await?;
+        let res = db.get_worker_state(&worker1_id).await?;
         assert_eq!(res, WorkerState::Online);
 
-        db.update_worker_state(&worker1.id, WorkerState::Offline)
+        db.update_worker_state(&worker1_id, WorkerState::Offline)
             .await?;
 
-        let res = db.get_worker_state(&worker1.id).await?;
+        let res = db.get_worker_state(&worker1_id).await?;
         assert_eq!(res, WorkerState::Offline);
 
         Ok(())
@@ -426,10 +453,10 @@ mod tests {
     async fn insert_and_get_job_request(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        let worker2 = create_worker_config(2);
-        db.insert_worker(&worker1).await?;
-        db.insert_worker(&worker2).await?;
+        let (worker1_id, worker1) = create_worker_config(1);
+        let (worker2_id, worker2) = create_worker_config(2);
+        db.insert_worker(&worker1_id, &worker1).await?;
+        db.insert_worker(&worker2_id, &worker2).await?;
 
         let job1 = create_job_request("job1");
         db.insert_job_request(&job1).await?;
@@ -445,8 +472,8 @@ mod tests {
     async fn update_request_state(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        db.insert_worker(&worker1).await?;
+        let (worker1_id, worker1) = create_worker_config(1);
+        db.insert_worker(&worker1_id, &worker1).await?;
 
         let job1 = create_job_request("job1");
         db.insert_job_request(&job1).await?;
@@ -467,8 +494,7 @@ mod tests {
     async fn update_request_state_and_status(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        db.insert_worker(&worker1).await?;
+        let (_, _) = create_worker_config(1);
 
         let job1 = create_job_request("job1");
         db.insert_job_request(&job1).await?;
@@ -500,8 +526,7 @@ mod tests {
     async fn insert_and_get_worker_jobs(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        db.insert_worker(&worker1).await?;
+        let (worker1_id, _) = create_worker_config(1);
 
         let request = create_job_request("job1");
         db.insert_job_request(&request).await?;
@@ -509,10 +534,10 @@ mod tests {
         let job_id1 = BentoUuid::from_str("00000000-0000-0000-0000-000000000001")?;
         let job_id2 = BentoUuid::from_str("00000000-0000-0000-0000-000000000002")?;
 
-        db.insert_worker_job(&worker1.id, &job_id1, &request.id, None)
+        db.insert_worker_job(&worker1_id, &job_id1, &request.id, None)
             .await?;
 
-        db.insert_worker_job(&worker1.id, &job_id2, &request.id, None)
+        db.insert_worker_job(&worker1_id, &job_id2, &request.id, None)
             .await?;
 
         let worker_job = db.get_worker_job(&job_id1).await?;
@@ -531,8 +556,7 @@ mod tests {
 
         let db = HanchoSQLiteDB::from(&pool)?;
 
-        let worker1 = create_worker_config(1);
-        db.insert_worker(&worker1).await?;
+        let (worker1_id, _) = create_worker_config(1);
 
         let job1 = create_job_request("job1");
         db.insert_job_request(&job1).await?;
@@ -541,26 +565,26 @@ mod tests {
         let worker_job_id2 = BentoUuid::from_str("00000000-0000-0000-0000-000000000002")?;
         let worker_job_id3 = BentoUuid::from_str("00000000-0000-0000-0000-000000000003")?;
 
-        db.insert_worker_job(&worker1.id, &worker_job_id1, &job1.id, None)
+        db.insert_worker_job(&worker1_id, &worker_job_id1, &job1.id, None)
             .await?;
-        db.insert_worker_job(&worker1.id, &worker_job_id2, &job1.id, None)
+        db.insert_worker_job(&worker1_id, &worker_job_id2, &job1.id, None)
             .await?;
-        db.insert_worker_job(&worker1.id, &worker_job_id3, &job1.id, None)
+        db.insert_worker_job(&worker1_id, &worker_job_id3, &job1.id, None)
             .await?;
 
-        let res = db.get_running_worker_jobs(&worker1.id).await?;
+        let res = db.get_running_worker_jobs(&worker1_id).await?;
         assert_eq!(res.len(), 3);
 
-        let count = db.count_running_worker_jobs(&worker1.id).await?;
+        let count = db.count_running_worker_jobs(&worker1_id).await?;
         assert_eq!(count, 3);
 
         db.update_worker_job_state(&worker_job_id2, BentoJobState::Failed)
             .await?;
 
-        let res = db.get_running_worker_jobs(&worker1.id).await?;
+        let res = db.get_running_worker_jobs(&worker1_id).await?;
         assert_eq!(res.len(), 2);
 
-        let count = db.count_running_worker_jobs(&worker1.id).await?;
+        let count = db.count_running_worker_jobs(&worker1_id).await?;
         assert_eq!(count, 2);
 
         Ok(())

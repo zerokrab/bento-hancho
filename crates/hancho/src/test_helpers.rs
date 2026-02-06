@@ -24,18 +24,17 @@ pub fn init_logger() {
             .ok();
     });
 }
-pub async fn init_worker<B>(id: &str, register: &WorkerRegistry<B>) -> Result<WorkerConfig>
+pub async fn init_worker<B>(id: &WorkerId, register: &WorkerRegistry<B>) -> Result<WorkerConfig>
 where
     B: BentoAPI,
 {
     let config = WorkerConfig {
-        id: id.to_string(),
         api_url: format!("http://{id}"),
         taskdb_url: format!("postgresql://{id}"),
         max_cycles: 1000,
     };
 
-    register.register_worker(&config).await?;
+    register.register_worker(id, &config).await?;
 
     Ok(config)
 }

@@ -53,6 +53,9 @@ pub enum WorkerRegistryErr {
     #[error("Worker with id {0} does not exist")]
     WorkerDoesNotExist(WorkerId),
 
+    #[error("No workers online")]
+    NoWorkersOnline,
+
     #[error("Database error: {0}")]
     DatabaseError(#[from] HanchoDbErr),
 
@@ -261,6 +264,10 @@ where
     }
 
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+        if self.workers.read().await.is_empty() {
+            return Err(WorkerRegistryErr::NoWorkersOnline)
+        }
+
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();

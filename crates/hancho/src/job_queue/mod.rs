@@ -109,7 +109,7 @@ impl JobQueue {
     }
 
     pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
-        tracing::debug!("Getting job request status for {job_id}");
+        tracing::trace!("Getting job request status for {job_id}");
         let job = self.db.get_job_request(job_id).await?;
 
         Ok(job.status)

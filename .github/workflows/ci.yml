@@ -85,14 +85,16 @@ jobs:
           images: "ghcr.io/${{ env.DOCKER_IMAGE_NAME }}"
           tags: |
             type=sha
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=pr
+
           labels: |
             org.opencontainers.image.source="https://github.com/zerokrab/bento-hancho"
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -265,7 +265,7 @@ where
 
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
         if self.workers.read().await.is_empty() {
-            return Err(WorkerRegistryErr::NoWorkersOnline)
+            return Err(WorkerRegistryErr::NoWorkersOnline);
         }
 
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;

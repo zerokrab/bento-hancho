@@ -93,7 +93,10 @@ impl AppState {
         .context("Failed to initialize s3 client / bucket")?;
 
         // Check if connectable
-        s3_client.list_objects(None).await.context("S3 connection failed")?;
+        s3_client
+            .list_objects(None)
+            .await
+            .context("S3 connection failed")?;
 
         Ok(Arc::new(Self {
             s3_client,

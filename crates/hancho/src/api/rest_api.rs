@@ -112,7 +112,7 @@ pub enum AppError {
     #[error("Database error")]
     DbError(#[from] TaskDbErr),
 
-    #[error("internal error")]
+    #[error("Internal error: {0}")]
     InternalErr(AnyhowErr),
 }
 

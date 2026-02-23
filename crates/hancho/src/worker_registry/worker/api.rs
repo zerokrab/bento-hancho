@@ -137,10 +137,7 @@ impl BentoAPI for BentoClient {
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .connect(taskdb_url)
-            .await
-            .context(format!(
-                "Failed to connect to worker {worker_id} taskdb ({taskdb_url})",
-            ))?;
+            .await?;
         Ok(Self {
             worker_id: worker_id.to_string(),
             api_url: String::from(api_url),

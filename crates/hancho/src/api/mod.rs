@@ -18,6 +18,7 @@ use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
 pub mod client;
+mod errors;
 mod rest_api;
 pub mod worker_api;
 

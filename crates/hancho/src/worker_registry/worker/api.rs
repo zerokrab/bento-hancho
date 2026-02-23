@@ -3,12 +3,13 @@ use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use bonsai_sdk::SdkErr;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
-use taskdb::JobState;
+use taskdb::{JobState, SqlxError};
 use uuid::Uuid;
 use workflow_common::{CompressType, ExecutorResp};
 
@@ -55,7 +56,7 @@ impl BentoClient {
     async fn bento_api_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, SdkErr>>,
     {
         let mut attempts = 0;
         loop {
@@ -65,7 +66,7 @@ impl BentoClient {
                 Err(e) => {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Bento API request failed, no more retries. err={}", e);
-                        return Err(WorkerErr::BentoApiConnectionFailed);
+                        return Err(WorkerErr::BentoApiErr(e));
                     }
 
                     tracing::warn!("Bento API request failed, retrying. err={}", e);
@@ -77,7 +78,7 @@ impl BentoClient {
     async fn taskdb_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, SqlxError>>,
     {
         let mut attempts = 0;
 
@@ -88,7 +89,7 @@ impl BentoClient {
                 Err(e) => {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Taskdb request failed, no more retries: {e}");
-                        return Err(WorkerErr::TaskDbConnectionFailed);
+                        return Err(WorkerErr::TaskDbSqlxErr(e.into()));
                     }
 
                     tracing::warn!("Taskdb request failed, retrying (err={})", e);
@@ -172,7 +173,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(session) => Ok(BentoUuid::from(session.uuid)),
-                Err(e) => Err(WorkerErr::BentoApiErr(e)),
+                Err(e) => Err(e),
             }
         })
         .await
@@ -194,18 +195,12 @@ impl BentoAPI for BentoClient {
 
             match compression {
                 CompressType::Groth16 => {
-                    let session = client
-                        .create_snark(reqs.session_id.clone())
-                        .await
-                        .context("Failed to submit job to worker")?;
+                    let session = client.create_snark(reqs.session_id.clone()).await?;
 
                     Ok(session.uuid)
                 }
                 CompressType::Blake3Groth16 => {
-                    let id = client
-                        .shrink_bitvm2(reqs.session_id.clone())
-                        .await
-                        .context("Failed to submit blake3groth16 job to worker")?;
+                    let id = client.shrink_bitvm2(reqs.session_id.clone()).await?;
                     Ok(id.uuid)
                 }
                 CompressType::None => panic!("Unsupported compression type"),
@@ -245,7 +240,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(state) => Ok(state.into()),
-                Err(e) => Err(WorkerErr::TaskDbSqlxErr(e)),
+                Err(e) => Err(e),
             }
         })
         .await

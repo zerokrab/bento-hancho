@@ -294,7 +294,17 @@ where
                 );
                 Ok(())
             }
-            Err(e @ (WorkerErr::BentoApiConnectionFailed | WorkerErr::TaskDbConnectionFailed)) => {
+            Err(WorkerErr::BentoApiErr(e)) => {
+                tracing::error!(
+                    "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    request_id,
+                    worker_id,
+                    e
+                );
+                self.deregister_worker(&worker_id).await?;
+                Ok(())
+            }
+            Err(WorkerErr::TaskDbSqlxErr(e)) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
                     request_id,

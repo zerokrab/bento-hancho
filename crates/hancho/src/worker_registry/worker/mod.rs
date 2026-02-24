@@ -134,7 +134,7 @@ impl<B: BentoAPI> Worker<B> {
                         .await
                         {
                             Ok(_) => {
-                                tracing::debug!("Refreshed job state for worker {}", inner_self.id);
+                                tracing::trace!("Refreshed job state for worker {}", inner_self.id);
                             }
                             Err(e) => tracing::error!("Failed to refresh worker job state: {}", e),
                         }

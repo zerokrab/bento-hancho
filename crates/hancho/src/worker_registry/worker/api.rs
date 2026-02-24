@@ -220,15 +220,17 @@ impl BentoAPI for BentoClient {
     }
 
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr> {
-        tracing::debug!("Requesting taskdb job state"); // TODO: Specify worker id, or otherwise add context
+        tracing::debug!(
+            "Requesting taskdb job state for job {job_id} on worker {}",
+            self.worker_id
+        );
 
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");
 
         Self::taskdb_with_retry(|| async move {
             let res: Result<JobState, sqlx::Error> = sqlx_execute_with_metrics(
-                sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
+                sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1")
                     .bind(job_id)
-                    .bind(DEFAULT_TASKDB_USER_ID)
                     .fetch_one(&self.pool),
                 self.metrics.clone(),
                 &self.worker_id,

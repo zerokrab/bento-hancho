@@ -307,6 +307,10 @@ pub mod bento_api_mock {
                 .pop_front()
                 .ok_or_else(|| WorkerErr::InternalErr(anyhow!("No next exec_stats in mock")))?)
         }
+
+        async fn ping(&self) -> Result<(), WorkerErr> {
+            Ok(())
+        }
     }
 }
 

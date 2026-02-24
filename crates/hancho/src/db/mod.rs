@@ -140,6 +140,19 @@ impl HanchoSQLiteDB {
         Ok(res)
     }
 
+    pub async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr> {
+        let res = sqlx::query("DELETE FROM workers WHERE id = $1")
+            .bind(worker_id)
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            Err(HanchoDbErr::WorkerNotFound(worker_id.to_string()))
+        } else {
+            Ok(())
+        }
+    }
+
     pub async fn insert_job_request(&self, request: &JobRequest) -> Result<(), HanchoDbErr> {
         let job_params =
             serde_json::to_string(&request.params).expect("Failed to serialize job params");
@@ -414,6 +427,10 @@ mod tests {
         db.upsert_worker(&worker2_id, &worker1_cfg).await?;
         let res = db.get_worker_config(&worker2_id).await?;
         assert_eq!(res, worker1_cfg);
+
+        db.remove_worker(&worker2_id).await?;
+        let res = db.get_all_worker_configs().await?;
+        assert_eq!(res.len(), 1);
 
         Ok(())
     }

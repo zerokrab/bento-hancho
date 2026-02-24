@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use bonsai_sdk::SdkErr;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use reqwest::StatusCode;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
@@ -14,7 +15,6 @@ use uuid::Uuid;
 use workflow_common::{CompressType, ExecutorResp};
 
 const MAX_REQUEST_RETRIES: usize = 5;
-const DEFAULT_TASKDB_USER_ID: &str = "";
 
 #[async_trait]
 pub trait BentoAPI: Send + Sync + 'static {
@@ -42,6 +42,7 @@ pub trait BentoAPI: Send + Sync + 'static {
     async fn get_job_status(&self, job_id: &BentoUuid, proof_type: ProofType) -> Result<JobStatus>;
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr>;
     async fn get_taskdb_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
+    async fn ping(&self) -> Result<(), WorkerErr>;
 }
 
 #[derive(Clone)]
@@ -138,6 +139,7 @@ impl BentoAPI for BentoClient {
             .max_connections(1)
             .connect(taskdb_url)
             .await?;
+
         Ok(Self {
             worker_id: worker_id.to_string(),
             api_url: String::from(api_url),
@@ -261,5 +263,17 @@ impl BentoAPI for BentoClient {
         .context("Failed to get task output as exec response")?;
 
         Ok(res.0)
+    }
+
+    async fn ping(&self) -> Result<(), WorkerErr> {
+        let url = format!("{}/health", self.api_url);
+        let res = reqwest::get(url)
+            .await
+            .context("Failed to ping bento API")?;
+
+        match res.status() {
+            StatusCode::OK => Ok(()),
+            _ => Err(WorkerErr::PingFailed(res.status())),
+        }
     }
 }

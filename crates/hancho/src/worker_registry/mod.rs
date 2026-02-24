@@ -78,21 +78,32 @@ where
         let configs = db.get_all_worker_configs().await?;
 
         for (id, cfg) in configs {
-            let worker_metrics = metrics.clone();
-            let worker = Arc::new(
-                Worker::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await?,
-            );
-
-            match worker
-                .clone()
-                .start_monitor(worker_poll_interval_secs)
-                .await
-            {
-                Ok(()) => {}
-                Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+            if db.get_worker_state(&id).await? == WorkerState::Offline {
+                tracing::debug!("Worker {} is offline, skipping", id);
+                continue;
             }
 
-            map.write().await.insert(id, worker);
+            let worker_metrics = metrics.clone();
+
+            if let Ok(worker) =
+                Worker::<B>::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await
+            {
+                let worker = Arc::new(worker);
+
+                match worker
+                    .clone()
+                    .start_monitor(worker_poll_interval_secs)
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+                }
+
+                map.write().await.insert(id, worker);
+            } else {
+                tracing::debug!("Worker {} ping failed, removing", id);
+                db.remove_worker(&id).await?;
+            }
         }
 
         Ok(Self {

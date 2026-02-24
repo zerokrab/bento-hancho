@@ -15,6 +15,8 @@ pub enum WorkerErr {
     BentoApiErr(#[from] bonsai_sdk::SdkErr),
     #[error("Taskdb error: {0}")]
     TaskDbSqlxErr(sqlx::Error),
+    #[error("Ping failed, status code: {0}")]
+    PingFailed(reqwest::StatusCode),
     #[error("Internal error: {0}")]
     InternalErr(anyhow::Error),
 }

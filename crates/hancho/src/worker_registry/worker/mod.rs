@@ -102,6 +102,9 @@ impl<B: BentoAPI> Worker<B> {
     ) -> Result<Self, WorkerErr> {
         let bento_api = Arc::new(B::new(id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
 
+        // Ensure API is reachable
+        bento_api.clone().ping().await?;
+
         if let Some(metrics) = &metrics {
             metrics.inc_worker_count();
             metrics.set_expected_cycles(id, cfg.max_cycles);

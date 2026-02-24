@@ -1,7 +1,6 @@
 mod common;
 
-use crate::common::jobs::wait_for_request_status_change;
-use crate::common::setup_test;
+use crate::common::{setup_test, wait_for_request_status_change};
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
 use hancho::db::types::BentoUuid;

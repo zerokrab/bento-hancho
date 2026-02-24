@@ -90,7 +90,7 @@ impl BentoClient {
                 Err(e) => {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Taskdb request failed, no more retries: {e}");
-                        return Err(WorkerErr::TaskDbSqlxErr(e.into()));
+                        return Err(WorkerErr::TaskDbSqlxErr(e));
                     }
 
                     tracing::warn!("Taskdb request failed, retrying (err={})", e);

@@ -22,7 +22,6 @@ bonsai-sdk = { git = "https://github.com/risc0/risc0", branch = "flaub/shrink-bi
 ] }
 chrono = "0.4.42"
 clap = { version = "4.5.51", features = ["derive", "env"] }
-hex = "0.4.3"
 prometheus-client = "0.24.0"
 reqwest = "0.12.24"
 risc0-zkvm = "3.0.4"

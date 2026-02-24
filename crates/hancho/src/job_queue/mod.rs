@@ -26,7 +26,11 @@ impl JobQueue {
         Self { db, registry_tx }
     }
 
-    pub async fn create_stark_request(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
+    pub async fn create_stark_request(
+        &self,
+        reqs: &ProofReq,
+        api_key: &str,
+    ) -> Result<JobRequestId> {
         let request_id = Uuid::new_v4().to_string();
         let request = JobRequest {
             id: request_id.to_string(),

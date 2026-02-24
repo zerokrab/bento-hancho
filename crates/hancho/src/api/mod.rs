@@ -13,8 +13,6 @@ use axum::{
 use clap::Args;
 use std::sync::Arc;
 use tower_http::trace::TraceLayer;
-use workflow_common::SNARK_RETRIES_DEFAULT;
-use workflow_common::SNARK_TIMEOUT_DEFAULT;
 use workflow_common::s3::S3Client;
 
 pub mod client;
@@ -46,22 +44,6 @@ pub struct ApiArgs {
     /// S3 region, can be anything if using minio
     #[clap(env, default_value = "us-west-2")]
     s3_region: String,
-
-    /// Executor timeout in seconds
-    #[clap(long, default_value_t = 4 * 60 * 60)]
-    exec_timeout: i32,
-
-    /// Executor retries
-    #[clap(long, default_value_t = 0)]
-    exec_retries: i32,
-
-    /// Snark timeout in seconds
-    #[clap(long, default_value_t = SNARK_TIMEOUT_DEFAULT)]
-    snark_timeout: i32,
-
-    /// Snark retries
-    #[clap(long, default_value_t = SNARK_RETRIES_DEFAULT)]
-    snark_retries: i32,
 }
 
 pub struct AppState {
@@ -69,10 +51,6 @@ pub struct AppState {
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
-    exec_timeout: i32,
-    exec_retries: i32,
-    snark_timeout: i32,
-    snark_retries: i32,
 }
 
 impl AppState {
@@ -97,10 +75,6 @@ impl AppState {
             job_queue,
             worker_registry,
             metrics,
-            exec_timeout: args.exec_timeout,
-            exec_retries: args.exec_retries,
-            snark_timeout: args.snark_timeout,
-            snark_retries: args.snark_retries,
         }))
     }
 }

@@ -57,7 +57,7 @@ async fn test_create_stark_job() -> Result<()> {
         )
         .await;
 
-    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
@@ -152,7 +152,7 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
         exec_cycle_limit: None,
     };
 
-    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
@@ -179,7 +179,7 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
         exec_cycle_limit: None,
     };
 
-    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
     let status = ctx.job_queue.get_request_status(&request_id).await?;
@@ -246,7 +246,7 @@ async fn test_create_snark_job() -> Result<()> {
 
     let request_id = ctx
         .job_queue
-        .create_groth16_job(&reqs, CompressType::Groth16, "")
+        .create_snark_request(&reqs, CompressType::Groth16, "")
         .await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
@@ -308,7 +308,7 @@ async fn test_create_snark_blake3_job() -> Result<()> {
 
     let request_id = ctx
         .job_queue
-        .create_groth16_job(&reqs, CompressType::Blake3Groth16, "")
+        .create_snark_request(&reqs, CompressType::Blake3Groth16, "")
         .await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;

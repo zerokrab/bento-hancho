@@ -239,7 +239,7 @@ async fn prove_stark(
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .job_queue
-        .create_stark_job(&stark_req, &api_key)
+        .create_stark_request(&stark_req, &api_key)
         .await
         .context("Failed to create new start job")?;
 
@@ -365,7 +365,7 @@ async fn prove_groth16(
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .job_queue
-        .create_groth16_job(&start_req, CompressType::Groth16, &api_key)
+        .create_snark_request(&start_req, CompressType::Groth16, &api_key)
         .await
         .context("Failed to create new groth16 job")?;
 
@@ -382,7 +382,7 @@ async fn prove_blake3_groth16(
 ) -> Result<Json<CreateSessRes>, AppError> {
     let job_id = state
         .job_queue
-        .create_groth16_job(&snark_req, CompressType::Blake3Groth16, &api_key)
+        .create_snark_request(&snark_req, CompressType::Blake3Groth16, &api_key)
         .await
         .context("Failed to create new blake3_groth16 job")?;
 

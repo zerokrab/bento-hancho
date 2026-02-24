@@ -299,8 +299,14 @@ impl<B: BentoAPI> Worker<B> {
     }
 
     pub async fn run_job(&self, request_id: &JobRequestId) -> Result<(), WorkerErr> {
-        tracing::debug!("Worker {} starting job for request {}", self.id, request_id);
         let request = self.db.get_job_request(request_id).await?;
+
+        tracing::debug!(
+            "Worker {} starting job for request {} ({})",
+            self.id,
+            request_id,
+            request.params
+        );
 
         let (bento_job_id, expected_by) = match request.params {
             JobParams::Stark {

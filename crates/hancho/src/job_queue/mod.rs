@@ -8,7 +8,6 @@ use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
-use sqlx::types::Json;
 use std::sync::Arc;
 use tokio::spawn;
 use tokio::sync::mpsc::{Receiver, Sender};
@@ -27,7 +26,7 @@ impl JobQueue {
         Self { db, registry_tx }
     }
 
-    pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
+    pub async fn create_stark_request(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
         let request_id = Uuid::new_v4().to_string();
         let request = JobRequest {
             id: request_id.to_string(),
@@ -40,7 +39,7 @@ impl JobQueue {
             params: JobParams::Stark {
                 image_id: reqs.img.clone(),
                 input_id: reqs.input.clone(),
-                assumptions: Json::default(),
+                assumptions: reqs.assumptions.clone().into(),
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
             },
@@ -63,12 +62,15 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!("Initiated stark job request {}", request_id);
+        tracing::info!(
+            "Initiated stark job request {request_id} ({})",
+            request.params,
+        );
 
         Ok(request_id)
     }
 
-    pub async fn create_groth16_job(
+    pub async fn create_snark_request(
         &self,
         reqs: &SnarkReq,
         compression: CompressType,
@@ -103,7 +105,10 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!("Initiated groth16 job request {}", request_id);
+        tracing::info!(
+            "Initiated snark job request {request_id} ({})",
+            request.params
+        );
 
         Ok(request_id)
     }
@@ -177,7 +182,7 @@ mod tests {
             exec_cycle_limit: None,
         };
 
-        let request_id = queue.create_stark_job(&reqs, "").await?;
+        let request_id = queue.create_stark_request(&reqs, "").await?;
 
         let _ = db.get_job_request(&request_id).await?;
 
@@ -198,7 +203,7 @@ mod tests {
         };
 
         let request_id = queue
-            .create_groth16_job(&reqs, CompressType::Groth16, "")
+            .create_snark_request(&reqs, CompressType::Groth16, "")
             .await?;
 
         let _ = db.get_job_request(&request_id).await?;

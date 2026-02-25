@@ -264,6 +264,7 @@ pub mod bento_api_mock {
         async fn get_job_status(
             &self,
             _job_id: &BentoUuid,
+            _user_id: &str,
             proof_type: ProofType,
         ) -> Result<JobStatus> {
             match proof_type {

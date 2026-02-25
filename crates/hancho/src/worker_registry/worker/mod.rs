@@ -218,7 +218,7 @@ impl<B: BentoAPI> Worker<B> {
 
                     let status_update = self
                         .bento_client
-                        .get_job_status(&job.id, request.proof_type)
+                        .get_job_status(&job.id, &request.user_id, request.proof_type)
                         .await?;
 
                     self.db
@@ -245,7 +245,7 @@ impl<B: BentoAPI> Worker<B> {
 
                     let status_update = self
                         .bento_client
-                        .get_job_status(&job.id, request.proof_type)
+                        .get_job_status(&job.id, &request.user_id, request.proof_type)
                         .await?;
 
                     tracing::debug!(

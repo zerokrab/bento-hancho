@@ -1,16 +1,15 @@
 use hancho::db::HanchoSQLiteDB;
+use hancho::db::types::{BentoJobState, JobRequestId};
 use hancho::job_queue::JobQueue;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::worker_registry::WorkerRegistry;
 use sqlx::SqlitePool;
 use std::sync::{Arc, Once};
+use std::time::Duration;
+use tokio::time::error::Elapsed;
 use tracing_subscriber::EnvFilter;
 
-pub mod docker;
-pub mod jobs;
-pub mod workers;
-
-pub const HANCHO_URL: &str = "http://localhost:8000";
+const JOB_WAIT_TIMEOUT_SECS: u64 = 30;
 
 static INIT: Once = Once::new();
 
@@ -53,4 +52,30 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
         job_queue,
         db,
     })
+}
+
+pub async fn wait_for_request_status_change(
+    request_id: &JobRequestId,
+    job_queue: Arc<JobQueue>,
+) -> std::result::Result<BentoJobState, Elapsed> {
+    let res = tokio::time::timeout(Duration::from_secs(JOB_WAIT_TIMEOUT_SECS), async {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+
+        loop {
+            let status = job_queue.get_request_status(request_id).await.unwrap();
+
+            match status.status() {
+                BentoJobState::Failed => return Ok(BentoJobState::Failed),
+                BentoJobState::Succeeded => return Ok(BentoJobState::Succeeded),
+                BentoJobState::Running => {
+                    tracing::info!("Request {request_id} still running")
+                }
+            }
+
+            interval.tick().await;
+        }
+    })
+    .await?;
+
+    res
 }

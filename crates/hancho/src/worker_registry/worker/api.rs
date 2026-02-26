@@ -39,7 +39,12 @@ pub trait BentoAPI: Send + Sync + 'static {
         reqs: &SnarkReq,
     ) -> Result<BentoUuid, WorkerErr>;
 
-    async fn get_job_status(&self, job_id: &BentoUuid, user_id: &str, proof_type: ProofType) -> Result<JobStatus>;
+    async fn get_job_status(
+        &self,
+        job_id: &BentoUuid,
+        user_id: &str,
+        proof_type: ProofType,
+    ) -> Result<JobStatus>;
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr>;
     async fn get_taskdb_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
     async fn ping(&self) -> Result<(), WorkerErr>;
@@ -100,7 +105,11 @@ impl BentoClient {
     }
     async fn get_stark_job_status(&self, job_id: &str, user_id: &str) -> Result<SessionStatusRes> {
         tracing::debug!("Requesting stark job status");
-        let client = Client::from_parts(self.api_url.clone(), user_id.to_string(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(
+            self.api_url.clone(),
+            user_id.to_string(),
+            risc0_zkvm::VERSION,
+        )?;
 
         let session = SessionId::new(job_id.to_string());
 
@@ -114,7 +123,11 @@ impl BentoClient {
 
     async fn get_snark_job_status(&self, job_id: &str, user_id: &str) -> Result<SnarkStatusRes> {
         tracing::debug!("Requesting snark job status");
-        let client = Client::from_parts(self.api_url.clone(), user_id.to_string(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(
+            self.api_url.clone(),
+            user_id.to_string(),
+            risc0_zkvm::VERSION,
+        )?;
 
         let session = SnarkId::new(job_id.to_string());
 
@@ -208,7 +221,12 @@ impl BentoAPI for BentoClient {
         .await
     }
 
-    async fn get_job_status(&self, job_id: &BentoUuid, user_id: &str, proof_type: ProofType) -> Result<JobStatus> {
+    async fn get_job_status(
+        &self,
+        job_id: &BentoUuid,
+        user_id: &str,
+        proof_type: ProofType,
+    ) -> Result<JobStatus> {
         match proof_type {
             ProofType::Stark => {
                 let status = self.get_stark_job_status(job_id, user_id).await?;

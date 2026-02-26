@@ -12,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 #[clap(author, version, about, long_about = None)]
 struct Args {
     /// SQLite db path
-    #[clap(long)]
+    #[clap(long = "db", default_value = "hancho.db")]
     db_path: String,
 
     #[clap(long = "poll-interval")]

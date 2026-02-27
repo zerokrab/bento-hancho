@@ -14,6 +14,7 @@ use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::{Receiver, Sender};
+use tracing::instrument;
 
 pub mod worker;
 
@@ -129,7 +130,7 @@ where
             }
         });
     }
-
+    #[instrument(skip_all, name = "", fields(worker_id = id))]
     pub async fn register_worker(
         &self,
         id: &WorkerId,
@@ -141,8 +142,7 @@ where
             self.db.upsert_worker(id, config).await?;
 
             tracing::info!(
-                "Re-registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-                id,
+                "Re-registered worker (api_url={}, taskdb_url={}, max_cycles={})",
                 config.api_url,
                 config.taskdb_url,
                 config.max_cycles
@@ -171,8 +171,7 @@ where
         self.db.upsert_worker(id, config).await?;
 
         tracing::info!(
-            "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-            id,
+            "Registered worker (api_url={}, taskdb_url={}, max_cycles={})",
             config.api_url,
             config.taskdb_url,
             config.max_cycles
@@ -181,6 +180,7 @@ where
         Ok(())
     }
 
+    #[instrument(skip_all, name = "", fields(worker_id))]
     pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers
@@ -202,7 +202,7 @@ where
             metrics.dec_worker_count();
         }
 
-        tracing::info!("Deregistered worker {}", worker_id);
+        tracing::info!("Deregistered worker");
         Ok(())
     }
 
@@ -289,7 +289,7 @@ where
             }
             Err(e @ (WorkerErr::BentoApiConnectionFailed | WorkerErr::TaskDbConnectionFailed)) => {
                 tracing::error!(
-                    "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    "Failed to allocate job {} to worker {}. Removing worker from registry. err={}",
                     request_id,
                     worker_id,
                     e

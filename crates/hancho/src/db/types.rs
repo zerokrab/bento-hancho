@@ -94,7 +94,7 @@ pub struct ExecStats {
     pub total_cycles: i32,
 }
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, Clone)]
 pub struct WorkerJobEntry {
     pub id: BentoUuid,
     pub worker_id: WorkerId,

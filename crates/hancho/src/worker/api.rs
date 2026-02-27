@@ -1,6 +1,6 @@
 use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType};
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
-use crate::worker_registry::worker::errors::WorkerErr;
+use crate::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bonsai_sdk::SdkErr;
@@ -165,13 +165,13 @@ impl BentoAPI for BentoClient {
         })
     }
 
-    #[instrument(skip_all, name = "", fields(url = self.api_url.clone(), user_id = user_id.clone(), type = "stark"))]
+    #[instrument(skip_all, name = "", fields(url = self.api_url.clone(), user_id = user_id, type = "stark"))]
     async fn create_stark_job(
         &self,
         user_id: &str,
         reqs: &ProofReq,
     ) -> Result<BentoUuid, WorkerErr> {
-        tracing::trace!("Requesting stark job on {}", self.api_url);
+        tracing::trace!("Requesting stark job");
         Self::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),
@@ -196,14 +196,14 @@ impl BentoAPI for BentoClient {
         .await
     }
 
-    #[instrument(skip_all, name = "", fields(url = self.api_url.clone(), user_id = user_id.clone(), type = "snark"))]
+    #[instrument(skip_all, name = "", fields(url = self.api_url.clone(), user_id = user_id, type = "snark"))]
     async fn create_snark_job(
         &self,
         user_id: &str,
         compression: CompressType,
         reqs: &SnarkReq,
     ) -> Result<BentoUuid, WorkerErr> {
-        tracing::debug!("Requesting snark job on {}", self.api_url);
+        tracing::debug!("Requesting snark job");
         Self::bento_api_with_retry(|| async move {
             let client = Client::from_parts(
                 self.api_url.clone(),

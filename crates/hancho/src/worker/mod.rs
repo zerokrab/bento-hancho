@@ -7,8 +7,8 @@ use crate::db::types::{
 };
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::api::BentoAPI;
-use crate::worker_registry::worker::errors::WorkerErr;
+use crate::worker::api::BentoAPI;
+use crate::worker::errors::WorkerErr;
 use anyhow::{Context, Result, anyhow};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::{DateTime, Utc};

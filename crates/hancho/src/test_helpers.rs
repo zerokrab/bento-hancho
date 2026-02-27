@@ -2,9 +2,9 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::types::{
     BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
+use crate::worker::WorkerConfig;
+use crate::worker::api::BentoAPI;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::WorkerConfig;
-use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::types::Json;
@@ -111,7 +111,7 @@ pub async fn wait_for_channel<T>(c: &mut Receiver<T>) -> Result<Option<T>> {
 pub mod bento_api_mock {
     use super::*;
     use crate::metrics::worker::WorkerMetrics;
-    use crate::worker_registry::worker::errors::WorkerErr;
+    use crate::worker::errors::WorkerErr;
     use anyhow::anyhow;
     use async_trait::async_trait;
     use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};

@@ -1,8 +1,8 @@
 use crate::api::errors::AppError;
 use crate::api::rest_api::AppState;
 use crate::db::types::WorkerId;
+use crate::worker::WorkerConfig;
 use crate::worker_registry::WorkerStats;
-use crate::worker_registry::worker::WorkerConfig;
 use anyhow::{Result, anyhow};
 use axum::extract::{Path, State};
 use axum::routing::{get, put};

@@ -3,9 +3,9 @@ use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::api::BentoAPI;
-use crate::worker_registry::worker::errors::WorkerErr;
-use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerState};
+use crate::worker::api::BentoAPI;
+use crate::worker::errors::WorkerErr;
+use crate::worker::{Worker, WorkerConfig, WorkerState};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,8 +15,6 @@ use tokio::spawn;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::{Receiver, Sender};
 use tracing::instrument;
-
-pub mod worker;
 
 type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, Arc<W>>>>;
 

@@ -94,7 +94,7 @@ async fn test_retry_failed_state_job() -> Result<()> {
         )
         .await;
 
-    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
 
@@ -186,7 +186,7 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
         )
         .await;
 
-    let request_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
     tracing::info!("Request finalized");
@@ -265,7 +265,7 @@ async fn test_retry_on_job_timeout() -> Result<()> {
         )
         .await;
 
-    let request1_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request1_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request1_id, ctx.job_queue.clone()).await?;
 
@@ -312,7 +312,7 @@ async fn test_retry_on_job_timeout() -> Result<()> {
         )
         .await;
 
-    let request2_id = ctx.job_queue.create_stark_job(&reqs, "").await?;
+    let request2_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request2_id, ctx.job_queue.clone()).await?;
 

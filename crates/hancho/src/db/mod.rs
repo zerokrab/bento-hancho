@@ -140,6 +140,19 @@ impl HanchoSQLiteDB {
         Ok(res)
     }
 
+    pub async fn remove_worker(&self, worker_id: &WorkerId) -> Result<(), HanchoDbErr> {
+        let res = sqlx::query("DELETE FROM workers WHERE id = $1")
+            .bind(worker_id)
+            .execute(&self.pool)
+            .await?;
+
+        if res.rows_affected() == 0 {
+            Err(HanchoDbErr::WorkerNotFound(worker_id.to_string()))
+        } else {
+            Ok(())
+        }
+    }
+
     pub async fn insert_job_request(&self, request: &JobRequest) -> Result<(), HanchoDbErr> {
         let job_params =
             serde_json::to_string(&request.params).expect("Failed to serialize job params");
@@ -359,14 +372,17 @@ impl HanchoSQLiteDB {
 mod tests {
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::{
-        BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobStatus, ProofType,
+        BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus,
+        ProofType,
     };
-    use crate::test_helpers::{init_logger, init_worker_db};
+    use crate::mock_uuid;
+    use crate::test_helpers::{init_job_request, init_logger, init_worker_db, init_worker_job};
     use crate::worker_registry::worker::WorkerState;
     use anyhow::Result;
     use chrono::Utc;
     use sqlx::SqlitePool;
     use std::str::FromStr;
+    use std::sync::Arc;
 
     fn create_job_request(id: &str) -> JobRequest {
         JobRequest {
@@ -396,10 +412,10 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn insert_get_workers(pool: SqlitePool) -> Result<()> {
+    async fn upsert_remove_workers(pool: SqlitePool) -> Result<()> {
         init_logger();
 
-        let db = HanchoSQLiteDB::from(&pool)?;
+        let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
 
         let (worker1_id, worker1_cfg) = init_worker_db(1, &db).await?;
         let (worker2_id, _) = init_worker_db(2, &db).await?;
@@ -414,6 +430,21 @@ mod tests {
         db.upsert_worker(&worker2_id, &worker1_cfg).await?;
         let res = db.get_worker_config(&worker2_id).await?;
         assert_eq!(res, worker1_cfg);
+
+        // Create a request + job
+        let req_id = JobRequestId::from("request1");
+        init_job_request(&req_id, db.clone()).await?;
+        let job1_id = mock_uuid!(1);
+        init_worker_job(&worker2_id, &req_id, &job1_id, db.clone(), None).await?;
+        let jobs = db.get_worker_jobs_by_request_id(&req_id).await?;
+        assert_eq!(jobs.len(), 1);
+
+        // Remove worker, should remove associated jobs as well
+        db.remove_worker(&worker2_id).await?;
+        let res = db.get_all_worker_configs().await?;
+        assert_eq!(res.len(), 1);
+        let jobs = db.get_worker_jobs_by_request_id(&req_id).await?;
+        assert_eq!(jobs.len(), 0);
 
         Ok(())
     }

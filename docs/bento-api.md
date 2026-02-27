@@ -10,6 +10,8 @@ The Bento API provides a RESTful interface for submitting zero-knowledge proof j
 
 **Base URL:** `http://localhost:8081` (default)
 
+A client for the Bento API (aka. bonsai-sdk) is available here: https://github.com/risc0/risc0/tree/main/bonsai/sdk.
+
 ## Authentication
 
 The API uses an optional API key passed via the `x-api-key` header:
@@ -19,6 +21,8 @@ curl -H "x-api-key: your-api-key" http://localhost:8081/health
 ```
 
 If no API key is provided, a default user ID is used.
+
+> Note: The API key should not be considered sufficiently secure authentication. The same user ID must be specified when creating and querying a job.
 
 ## Error Responses
 

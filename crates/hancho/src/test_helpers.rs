@@ -264,6 +264,7 @@ pub mod bento_api_mock {
         async fn get_job_status(
             &self,
             _job_id: &BentoUuid,
+            _user_id: &str,
             proof_type: ProofType,
         ) -> Result<JobStatus> {
             match proof_type {
@@ -306,6 +307,10 @@ pub mod bento_api_mock {
             Ok(queue
                 .pop_front()
                 .ok_or_else(|| WorkerErr::InternalErr(anyhow!("No next exec_stats in mock")))?)
+        }
+
+        async fn ping(&self) -> Result<(), WorkerErr> {
+            Ok(())
         }
     }
 }

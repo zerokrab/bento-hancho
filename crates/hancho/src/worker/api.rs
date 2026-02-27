@@ -244,7 +244,6 @@ impl BentoAPI for BentoClient {
         }
     }
 
-    #[instrument(skip(self), name = "")]
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr> {
         tracing::trace!("Requesting taskdb job state");
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");

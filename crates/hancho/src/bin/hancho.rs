@@ -30,7 +30,8 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     if args.json_logs {
-        tracing_subscriber::fmt().json()
+        tracing_subscriber::fmt()
+            .json()
             .with_env_filter(
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
             )

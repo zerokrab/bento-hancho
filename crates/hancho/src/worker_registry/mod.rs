@@ -119,23 +119,15 @@ where
             while let Some(update) = registry_rx.recv().await {
                 match update {
                     WorkerRegistryMsg::DeregisterWorker(worker_id) => {
-                        match self.deregister_worker(&worker_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!("Failed to deregister worker {}: {}", worker_id, e);
-                            }
+                        if let Err(e) = self.deregister_worker(&worker_id).await {
+                            tracing::error!("Failed to deregister worker {worker_id}. err={e}");
                         }
                     }
                     WorkerRegistryMsg::RunJob(request_id) => {
-                        match self.allocate_job(&request_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!(
-                                    "Failed to handle RunJob message for request {}: {}",
-                                    request_id,
-                                    e
-                                );
-                            }
+                        if let Err(e) = self.allocate_job(&request_id).await {
+                            tracing::error!(
+                                "Failed to handle RunJob message for request {request_id}. err={e}",
+                            );
                         }
                     }
                 }

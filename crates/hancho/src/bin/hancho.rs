@@ -18,19 +18,31 @@ struct Args {
     #[clap(long = "poll-interval")]
     bento_poll_interval: u64,
 
+    #[clap(long = "json", default_value = "false")]
+    json_logs: bool,
+
     #[clap(flatten)]
     api_args: api::ApiArgs,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let args = Args::parse();
+
+    if args.json_logs {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            )
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            )
+            .init();
+    }
 
     let metrics = Arc::new(Metrics::new());
 

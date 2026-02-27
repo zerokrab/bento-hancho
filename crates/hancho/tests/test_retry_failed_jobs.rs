@@ -7,7 +7,7 @@ use hancho::db::types::BentoUuid;
 use hancho::db::types::{BentoJobState, JobStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::init_worker_registry;
-use hancho::worker_registry::worker::errors::WorkerErr;
+use hancho::worker::errors::WorkerErr;
 use std::array;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

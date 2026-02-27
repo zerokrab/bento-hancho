@@ -2,7 +2,7 @@ use crate::db::types::BentoJobState;
 use crate::db::types::{
     BentoUuid, ExecStats, JobRequest, JobRequestId, JobStatus, WorkerId, WorkerJobEntry,
 };
-use crate::worker_registry::worker::{WorkerConfig, WorkerState};
+use crate::worker::{WorkerConfig, WorkerState};
 use chrono::{DateTime, Utc};
 use errors::HanchoDbErr;
 use sqlx::Row;
@@ -377,7 +377,7 @@ mod tests {
     };
     use crate::mock_uuid;
     use crate::test_helpers::{init_job_request, init_logger, init_worker_db, init_worker_job};
-    use crate::worker_registry::worker::WorkerState;
+    use crate::worker::WorkerState;
     use anyhow::Result;
     use chrono::Utc;
     use sqlx::SqlitePool;

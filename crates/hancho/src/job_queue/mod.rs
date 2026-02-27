@@ -11,6 +11,7 @@ use chrono::Utc;
 use std::sync::Arc;
 use tokio::spawn;
 use tokio::sync::mpsc::{Receiver, Sender};
+use tracing::instrument;
 use uuid::Uuid;
 use workflow_common::CompressType;
 
@@ -66,10 +67,7 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!(
-            "Initiated stark job request {request_id} ({})",
-            request.params,
-        );
+        tracing::info!("Initiated stark job request: {}", request.params,);
 
         Ok(request_id)
     }
@@ -117,6 +115,7 @@ impl JobQueue {
         Ok(request_id)
     }
 
+    #[instrument(skip(self), name = "")]
     pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
         tracing::trace!("Getting job request status for {job_id}");
         let job = self.db.get_job_request(job_id).await?;

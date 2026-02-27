@@ -1,8 +1,8 @@
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
+use crate::worker::api::BentoClient;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::api::BentoClient;
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},

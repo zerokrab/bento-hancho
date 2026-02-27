@@ -371,14 +371,15 @@ Workers report status changes back to the JobQueue via a shared `mpsc` sender (t
 
 Hancho is configured entirely via CLI arguments. All parameters have sensible defaults.
 
-| Argument | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `--listen` | No | `0.0.0.0:8080` | API listen address and port |
-| `--db` | No | `hancho.db` | Path to SQLite database file |
-| `--max-retries` | No | `2` | Max retry attempts per request (3 total attempts) |
-| `--poll-interval` | No | `10s` | Interval for polling Worker Bento instances for job status |
-| `--timeout-multiplier` | No | `2.0` | Multiplier applied to estimated job duration to determine timeout threshold |
+| Argument | Required | Default | Description                                                                                                                                         |
+|----------|----------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--db` | No | `hancho.db` | Path to SQLite database file                                                                                                                        |
+| `--json` | No | `false` | Output logs in json format                                                                                                                       |
+| `--listen` | No | `0.0.0.0:8080` | API listen address and port                                                                                                                         |
+| `--max-retries` | No | `2` | Max retry attempts per request (3 total attempts)                                                                                                   |
+| `--poll-interval` | No | `10s` | Interval for polling Worker Bento instances for job status                                                                                          |
 | `--s3-external-url` | No | *(none)* | Base URL to use when returning S3 URIs to clients. If set, Hancho rewrites S3 URLs in responses to use this host instead of the internal S3 address. |
+| `--timeout-multiplier` | No | `2.0` | Multiplier applied to estimated job duration to determine timeout threshold                                                                         |
 
 ## Operational Considerations
 

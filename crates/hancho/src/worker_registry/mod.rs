@@ -3,9 +3,9 @@ use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::api::BentoAPI;
-use crate::worker_registry::worker::errors::WorkerErr;
-use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerState};
+use crate::worker::api::BentoAPI;
+use crate::worker::errors::WorkerErr;
+use crate::worker::{Worker, WorkerConfig, WorkerState};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -14,8 +14,7 @@ use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::{Receiver, Sender};
-
-pub mod worker;
+use tracing::instrument;
 
 type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, Arc<W>>>>;
 
@@ -120,30 +119,22 @@ where
             while let Some(update) = registry_rx.recv().await {
                 match update {
                     WorkerRegistryMsg::DeregisterWorker(worker_id) => {
-                        match self.deregister_worker(&worker_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!("Failed to deregister worker {}: {}", worker_id, e);
-                            }
+                        if let Err(e) = self.deregister_worker(&worker_id).await {
+                            tracing::error!("Failed to deregister worker {worker_id}. err={e}");
                         }
                     }
                     WorkerRegistryMsg::RunJob(request_id) => {
-                        match self.allocate_job(&request_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!(
-                                    "Failed to handle RunJob message for request {}: {}",
-                                    request_id,
-                                    e
-                                );
-                            }
+                        if let Err(e) = self.allocate_job(&request_id).await {
+                            tracing::error!(
+                                "Failed to handle RunJob message for request {request_id}. err={e}",
+                            );
                         }
                     }
                 }
             }
         });
     }
-
+    #[instrument(skip_all, name = "", fields(worker_id = id))]
     pub async fn register_worker(
         &self,
         id: &WorkerId,
@@ -155,8 +146,7 @@ where
             self.db.upsert_worker(id, config).await?;
 
             tracing::info!(
-                "Re-registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-                id,
+                "Re-registered worker (api_url={}, taskdb_url={}, max_cycles={})",
                 config.api_url,
                 config.taskdb_url,
                 config.max_cycles
@@ -185,8 +175,7 @@ where
         self.db.upsert_worker(id, config).await?;
 
         tracing::info!(
-            "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-            id,
+            "Registered worker (api_url={}, taskdb_url={}, max_cycles={})",
             config.api_url,
             config.taskdb_url,
             config.max_cycles
@@ -195,6 +184,7 @@ where
         Ok(())
     }
 
+    #[instrument(skip(self), name = "")]
     pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers
@@ -216,7 +206,7 @@ where
             metrics.dec_worker_count();
         }
 
-        tracing::info!("Deregistered worker {}", worker_id);
+        tracing::info!("Deregistered worker");
         Ok(())
     }
 
@@ -317,7 +307,7 @@ where
             }
             Err(WorkerErr::TaskDbSqlxErr(e)) => {
                 tracing::error!(
-                    "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    "Failed to allocate job {} to worker {}. Removing worker from registry. err={}",
                     request_id,
                     worker_id,
                     e

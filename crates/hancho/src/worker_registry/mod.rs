@@ -184,7 +184,7 @@ where
         Ok(())
     }
 
-    #[instrument(skip_all, name = "", fields(worker_id))]
+    #[instrument(skip(self), name = "")]
     pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers

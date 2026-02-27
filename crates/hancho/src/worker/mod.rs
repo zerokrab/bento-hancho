@@ -177,10 +177,7 @@ impl<B: BentoAPI> Worker<B> {
         let state = self.bento_client.get_taskdb_job_state(&job.id).await;
         match state {
             Ok(BentoJobState::Running) => {
-                if job.expected_by.is_none() {
-                    tracing::warn!("Job has no expected completion time");
-                }
-
+                tracing::debug!("Job is still running");
                 if job.is_overdue() {
                     tracing::debug!(
                         "Job should have completed by {}, marking failed",
@@ -318,7 +315,9 @@ impl<B: BentoAPI> Worker<B> {
                         max_cycles,
                     ))
                 } else {
-                    tracing::warn!("No exec stats found");
+                    tracing::warn!(
+                        "No exec stats found. Job will not have an expected completion time."
+                    );
                     None
                 };
 

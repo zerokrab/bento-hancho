@@ -249,35 +249,33 @@ impl<B: BentoAPI> Worker<B> {
                     .update_worker_job_state(&job.id, BentoJobState::Failed)
                     .await?;
 
-                    self.job_updates
-                        .send(JobQueueMsg::JobFailed(
-                            job.request_id.clone(),
-                            Some(status_update),
-                        ))
-                        .await?;
-                }
-                Err(err) => {
-                    tracing::error!("{}", err);
-                    let update = match err {
-                        WorkerErr::InternalErr(e) => {
-                            self.db
-                                .update_worker_job_state(&job.id, BentoJobState::Failed)
-                                .await?;
-                            JobQueueMsg::JobFailed(job.request_id.clone(), None)
-                        }
-                        WorkerErr::TaskDbSqlxErr(e) => {
-                            JobQueueMsg::WorkerOffline(self.id.clone())
-                        }
-                        WorkerErr::BentoApiConnectionFailed => {
-                            JobQueueMsg::WorkerOffline(self.id.clone())
-                        }
-                        e => {
-                            self.db
-                                .update_worker_job_state(&job.id, BentoJobState::Failed)
-                                .await?;
-                            JobQueueMsg::JobFailed(job.request_id.clone(), None)
-                        }
-                    };
+                self.job_updates
+                    .send(JobQueueMsg::JobFailed(
+                        job.request_id.clone(),
+                        Some(status_update),
+                    ))
+                    .await?;
+            }
+            Err(err) => {
+                tracing::error!("{}", err);
+                let update = match err {
+                    WorkerErr::InternalErr(_) => {
+                        self.db
+                            .update_worker_job_state(&job.id, BentoJobState::Failed)
+                            .await?;
+                        JobQueueMsg::JobFailed(job.request_id.clone(), None)
+                    }
+                    WorkerErr::TaskDbSqlxErr(_) => JobQueueMsg::WorkerOffline(self.id.clone()),
+                    WorkerErr::BentoApiConnectionFailed => {
+                        JobQueueMsg::WorkerOffline(self.id.clone())
+                    }
+                    _ => {
+                        self.db
+                            .update_worker_job_state(&job.id, BentoJobState::Failed)
+                            .await?;
+                        JobQueueMsg::JobFailed(job.request_id.clone(), None)
+                    }
+                };
 
                 self.job_updates.send(update).await?;
             }

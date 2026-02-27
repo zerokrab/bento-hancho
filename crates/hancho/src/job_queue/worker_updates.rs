@@ -4,6 +4,7 @@ use crate::job_queue::MAX_RETRIES;
 use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
+use tracing::instrument;
 
 #[derive(Debug, PartialEq)]
 pub enum JobQueueMsg {
@@ -24,128 +25,146 @@ pub async fn handle_worker_update(
 ) {
     match update {
         JobQueueMsg::JobSucceeded(request_id, status) => {
-            tracing::debug!(
-                "Handling JobDone worker update (request: {}, status: {:?})",
-                request_id,
-                status
-            );
-            db.update_job_request_state_and_status(request_id, status)
-                .await
-                .expect("Failed to update job state");
+            handle_job_succeeded(request_id, status, db.clone()).await;
         }
         JobQueueMsg::JobFailed(request_id, status) => {
-            tracing::debug!(
-                "Handling JobFailed worker update (request_id={})",
-                request_id
-            );
-
-            let jobs = db.get_worker_jobs_by_request_id(request_id).await;
-
-            match jobs {
-                Ok(jobs) => {
-                    if jobs.len() >= MAX_RETRIES {
-                        tracing::warn!("Max retries reached for job {}", request_id);
-
-                        match status {
-                            Some(status) => db
-                                .update_job_request_state_and_status(request_id, status)
-                                .await
-                                .expect("Failed to update job state"),
-                            None => db
-                                .update_job_request_state(request_id, BentoJobState::Failed)
-                                .await
-                                .expect("Failed to update job state"),
-                        }
-                    } else {
-                        let res = registry_tx
-                            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
-                            .await;
-                        match res {
-                            Ok(()) => {
-                                tracing::debug!("Reallocated request {} for retry", request_id);
-                            }
-                            Err(e) => {
-                                tracing::error!("Failed to reallocate job {}: {}", request_id, e);
-                            }
-                        }
-                    }
-                }
-                Err(e) => tracing::error!(
-                    "Failed to get worker jobs from db for request {}: {}",
-                    request_id,
-                    e
-                ),
-            }
+            handle_job_failed(request_id, status, db.clone(), registry_tx.clone()).await;
         }
         JobQueueMsg::WorkerOffline(worker_id) => {
-            tracing::debug!("Worker {} reported as being offline", worker_id);
-            match registry_tx
-                .send(WorkerRegistryMsg::DeregisterWorker(worker_id.clone()))
-                .await
-            {
-                Ok(()) => {}
-                Err(e) => tracing::error!("Failed to deregister worker {}: {}", worker_id, e),
-            }
-
-            match db.get_running_worker_jobs(worker_id).await {
-                Ok(jobs) => {
-                    for job in jobs {
-                        db.update_worker_job_state(&job.id, BentoJobState::Failed)
-                            .await
-                            .expect("Failed to update job state");
-
-                        match registry_tx
-                            .send(WorkerRegistryMsg::RunJob(job.request_id.clone()))
-                            .await
-                        {
-                            Ok(()) => {}
-                            Err(e) => tracing::error!(
-                                "Failed to reallocate job {}: {}",
-                                job.request_id,
-                                e
-                            ),
-                        }
-                    }
-                }
-                Err(e) => tracing::error!(
-                    "Failed to get running worker jobs for worker {}: {}",
-                    worker_id,
-                    e
-                ),
-            }
+            handle_worker_offline(worker_id, db.clone(), registry_tx.clone()).await;
         }
         JobQueueMsg::JobTimeout(request_id) => {
-            let jobs = db.get_worker_jobs_by_request_id(request_id).await;
+            handle_job_timeout(request_id, db.clone(), registry_tx.clone()).await;
+        }
+    }
+}
 
-            match jobs {
-                Ok(jobs) => {
-                    if jobs.len() >= MAX_RETRIES {
-                        tracing::error!("Max retries reached for job {}", request_id);
+#[instrument(skip(status, db), name = "")]
+async fn handle_job_succeeded(
+    request_id: &JobRequestId,
+    status: &JobStatus,
+    db: Arc<HanchoSQLiteDB>,
+) {
+    tracing::debug!("Worker reported job succeeded");
+    db.update_job_request_state_and_status(request_id, status)
+        .await
+        .expect("Failed to update job state");
+}
 
-                        db.update_job_request_state(request_id, BentoJobState::Failed)
-                            .await
-                            .expect("Failed to update job state");
-                    } else {
-                        let res = registry_tx
-                            .send(WorkerRegistryMsg::RunJob(request_id.clone()))
-                            .await;
-                        match res {
-                            Ok(()) => {
-                                tracing::debug!("Reallocated request {} for retry", request_id);
-                            }
-                            Err(e) => {
-                                tracing::error!("Failed to reallocate job {}: {}", request_id, e);
-                            }
-                        }
+#[instrument(skip(status, db, registry_tx), name = "")]
+async fn handle_job_failed(
+    request_id: &JobRequestId,
+    status: &Option<JobStatus>,
+    db: Arc<HanchoSQLiteDB>,
+    registry_tx: Sender<WorkerRegistryMsg>,
+) {
+    tracing::debug!("Worker reported job failure");
+
+    let jobs = db.get_worker_jobs_by_request_id(request_id).await;
+
+    match jobs {
+        Ok(jobs) => {
+            if jobs.len() >= MAX_RETRIES {
+                tracing::warn!("Max retries reached for request");
+
+                match status {
+                    Some(status) => db
+                        .update_job_request_state_and_status(request_id, status)
+                        .await
+                        .expect("Failed to update job state"),
+                    None => db
+                        .update_job_request_state(request_id, BentoJobState::Failed)
+                        .await
+                        .expect("Failed to update job state"),
+                }
+            } else {
+                let res = registry_tx
+                    .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+                    .await;
+                match res {
+                    Ok(()) => {
+                        tracing::debug!("Reallocated request for retry");
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to reallocate job. err={e}");
                     }
                 }
-                Err(e) => tracing::error!(
-                    "Failed to get worker jobs from db for request {}: {}",
-                    request_id,
-                    e
-                ),
             }
         }
+        Err(e) => tracing::error!("Failed to get worker jobs from db for request err={e}"),
+    }
+}
+
+#[instrument(skip(db, registry_tx), name = "")]
+async fn handle_worker_offline(
+    worker_id: &WorkerId,
+    db: Arc<HanchoSQLiteDB>,
+    registry_tx: Sender<WorkerRegistryMsg>,
+) {
+    tracing::debug!("Worker reported as being offline");
+    match registry_tx
+        .send(WorkerRegistryMsg::DeregisterWorker(worker_id.clone()))
+        .await
+    {
+        Ok(()) => {}
+        Err(e) => tracing::error!("Failed to deregister worker err={e}"),
+    }
+
+    match db.get_running_worker_jobs(worker_id).await {
+        Ok(jobs) => {
+            for job in jobs {
+                db.update_worker_job_state(&job.id, BentoJobState::Failed)
+                    .await
+                    .expect("Failed to update job state");
+
+                match registry_tx
+                    .send(WorkerRegistryMsg::RunJob(job.request_id.clone()))
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) => tracing::error!("Failed to reallocate job. err={e}",),
+                }
+            }
+        }
+        Err(e) => tracing::error!("Failed to get running worker jobs for worker. err={e}",),
+    }
+}
+
+#[instrument(skip(db, registry_tx), name = "")]
+async fn handle_job_timeout(
+    request_id: &JobRequestId,
+    db: Arc<HanchoSQLiteDB>,
+    registry_tx: Sender<WorkerRegistryMsg>,
+) {
+    let jobs = db.get_worker_jobs_by_request_id(request_id).await;
+
+    match jobs {
+        Ok(jobs) => {
+            if jobs.len() >= MAX_RETRIES {
+                tracing::error!("Max job retries reached for request");
+
+                db.update_job_request_state(request_id, BentoJobState::Failed)
+                    .await
+                    .expect("Failed to update job state");
+            } else {
+                let res = registry_tx
+                    .send(WorkerRegistryMsg::RunJob(request_id.clone()))
+                    .await;
+                match res {
+                    Ok(()) => {
+                        tracing::debug!(
+                            "Reallocated request for retry {} of {}",
+                            jobs.len(),
+                            MAX_RETRIES
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to run new job. err={e}");
+                    }
+                }
+            }
+        }
+        Err(e) => tracing::error!("Failed to get worker jobs from db. err={e}"),
     }
 }
 

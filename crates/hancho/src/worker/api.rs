@@ -105,7 +105,7 @@ impl BentoClient {
         }
     }
 
-    #[instrument(skip(self), name = "")]
+    #[instrument(skip(self, job_id), name = "")]
     async fn get_stark_job_status(&self, job_id: &str, user_id: &str) -> Result<SessionStatusRes> {
         tracing::debug!("Requesting stark job status");
         let client = Client::from_parts(
@@ -124,7 +124,7 @@ impl BentoClient {
         Ok(status)
     }
 
-    #[instrument(skip(self), name = "")]
+    #[instrument(skip(self, job_id), name = "")]
     async fn get_snark_job_status(&self, job_id: &str, user_id: &str) -> Result<SnarkStatusRes> {
         tracing::debug!("Requesting snark job status");
         let client = Client::from_parts(

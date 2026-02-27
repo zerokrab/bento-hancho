@@ -178,7 +178,7 @@ impl<B: BentoAPI> Worker<B> {
         match state {
             Ok(BentoJobState::Running) => {
                 if job.expected_by.is_none() {
-                    tracing::warn!("Job has no expected completion time",);
+                    tracing::warn!("Job has no expected completion time");
                 }
 
                 if job.is_overdue() {

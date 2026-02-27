@@ -53,6 +53,9 @@ pub enum WorkerRegistryErr {
     #[error("Worker with id {0} does not exist")]
     WorkerDoesNotExist(WorkerId),
 
+    #[error("No workers online")]
+    NoWorkersOnline,
+
     #[error("Database error: {0}")]
     DatabaseError(#[from] HanchoDbErr),
 
@@ -75,21 +78,32 @@ where
         let configs = db.get_all_worker_configs().await?;
 
         for (id, cfg) in configs {
-            let worker_metrics = metrics.clone();
-            let worker = Arc::new(
-                Worker::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await?,
-            );
-
-            match worker
-                .clone()
-                .start_monitor(worker_poll_interval_secs)
-                .await
-            {
-                Ok(()) => {}
-                Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+            if db.get_worker_state(&id).await? == WorkerState::Offline {
+                tracing::debug!("Worker {} is offline, skipping", id);
+                continue;
             }
 
-            map.write().await.insert(id, worker);
+            let worker_metrics = metrics.clone();
+
+            if let Ok(worker) =
+                Worker::<B>::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await
+            {
+                let worker = Arc::new(worker);
+
+                match worker
+                    .clone()
+                    .start_monitor(worker_poll_interval_secs)
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+                }
+
+                map.write().await.insert(id, worker);
+            } else {
+                tracing::debug!("Worker {} ping failed, removing", id);
+                db.remove_worker(&id).await?;
+            }
         }
 
         Ok(Self {
@@ -261,6 +275,10 @@ where
     }
 
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+        if self.workers.read().await.is_empty() {
+            return Err(WorkerRegistryErr::NoWorkersOnline);
+        }
+
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();
@@ -287,7 +305,17 @@ where
                 );
                 Ok(())
             }
-            Err(e @ (WorkerErr::BentoApiConnectionFailed | WorkerErr::TaskDbConnectionFailed)) => {
+            Err(WorkerErr::BentoApiErr(e)) => {
+                tracing::error!(
+                    "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    request_id,
+                    worker_id,
+                    e
+                );
+                self.deregister_worker(&worker_id).await?;
+                Ok(())
+            }
+            Err(WorkerErr::TaskDbSqlxErr(e)) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
                     request_id,

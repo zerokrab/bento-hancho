@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 use workflow_common::s3::S3Client;
 
 pub mod client;
+mod errors;
 mod rest_api;
 pub mod worker_api;
 
@@ -69,6 +70,12 @@ impl AppState {
         )
         .await
         .context("Failed to initialize s3 client / bucket")?;
+
+        // Check if connectable
+        s3_client
+            .list_objects(None)
+            .await
+            .context("S3 connection failed")?;
 
         Ok(Arc::new(Self {
             s3_client,

@@ -1901,7 +1901,6 @@ dependencies = [
  "bonsai-sdk 1.4.1 (git+https://github.com/risc0/risc0?branch=flaub%2Fshrink-bitvm2)",
  "chrono",
  "clap",
- "hex",
  "prometheus-client",
  "reqwest",
  "risc0-zkvm",
@@ -4464,7 +4463,7 @@ dependencies = [
 [[package]]
 name = "taskdb"
 version = "0.1.0"
-source = "git+https://github.com/boundless-xyz/boundless?tag=v1.2.0#104aac8126248175d45c54b10cbd605062d73dc6"
+source = "git+https://github.com/boundless-xyz/boundless?tag=v1.2.2#70f1ef273eb44919b8d9be737a059baf3882100f"
 dependencies = [
  "anyhow",
  "serde",
@@ -5479,7 +5478,7 @@ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 [[package]]
 name = "workflow-common"
 version = "0.1.0"
-source = "git+https://github.com/boundless-xyz/boundless?tag=v1.2.0#104aac8126248175d45c54b10cbd605062d73dc6"
+source = "git+https://github.com/boundless-xyz/boundless?tag=v1.2.2#70f1ef273eb44919b8d9be737a059baf3882100f"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",

@@ -6,6 +6,7 @@ use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::sqlite::{SqliteArgumentValue, SqliteRow, SqliteTypeInfo, SqliteValueRef};
 use sqlx::types::Json;
+use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 use workflow_common::CompressType;
 
@@ -83,6 +84,27 @@ pub enum JobParams {
         session_id: String,
         compression: CompressType,
     },
+}
+
+impl Display for JobParams {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stark {
+                image_id,
+                input_id,
+                assumptions,
+                exec_only,
+                exec_cycle_limit,
+            } => write!(
+                f,
+                "image: {image_id}, input: {input_id}, assumptions: {assumptions:?}, exec_only: {exec_only}, exec_cycle_limit: {exec_cycle_limit:?}",
+            ),
+            Self::Snark {
+                session_id,
+                compression,
+            } => write!(f, "session_id: {session_id}, compression: {compression:?}",),
+        }
+    }
 }
 
 #[derive(sqlx::FromRow, Debug, PartialEq)]

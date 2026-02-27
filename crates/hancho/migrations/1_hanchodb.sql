@@ -27,8 +27,7 @@ CREATE TABLE worker_jobs (
     expected_by TEXT,
     last_updated TEXT,
     FOREIGN KEY (request_id) REFERENCES requests(id),
-    FOREIGN KEY (worker_id) REFERENCES workers(id),
-    FOREIGN KEY (request_id) REFERENCES requests(id)
+    FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
 );
 
 -- Stores cycle counts for (image, input) pairs

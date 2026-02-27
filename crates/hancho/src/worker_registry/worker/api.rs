@@ -3,17 +3,18 @@ use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker_registry::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use bonsai_sdk::SdkErr;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
+use reqwest::StatusCode;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
-use taskdb::JobState;
+use taskdb::{JobState, SqlxError};
 use uuid::Uuid;
 use workflow_common::{CompressType, ExecutorResp};
 
 const MAX_REQUEST_RETRIES: usize = 5;
-const DEFAULT_TASKDB_USER_ID: &str = "";
 
 #[async_trait]
 pub trait BentoAPI: Send + Sync + 'static {
@@ -38,9 +39,15 @@ pub trait BentoAPI: Send + Sync + 'static {
         reqs: &SnarkReq,
     ) -> Result<BentoUuid, WorkerErr>;
 
-    async fn get_job_status(&self, job_id: &BentoUuid, proof_type: ProofType) -> Result<JobStatus>;
+    async fn get_job_status(
+        &self,
+        job_id: &BentoUuid,
+        user_id: &str,
+        proof_type: ProofType,
+    ) -> Result<JobStatus>;
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr>;
     async fn get_taskdb_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
+    async fn ping(&self) -> Result<(), WorkerErr>;
 }
 
 #[derive(Clone)]
@@ -55,7 +62,7 @@ impl BentoClient {
     async fn bento_api_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, SdkErr>>,
     {
         let mut attempts = 0;
         loop {
@@ -65,7 +72,7 @@ impl BentoClient {
                 Err(e) => {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Bento API request failed, no more retries. err={}", e);
-                        return Err(WorkerErr::BentoApiConnectionFailed);
+                        return Err(WorkerErr::BentoApiErr(e));
                     }
 
                     tracing::warn!("Bento API request failed, retrying. err={}", e);
@@ -77,7 +84,7 @@ impl BentoClient {
     async fn taskdb_with_retry<F, Fut, T>(mut op: F) -> Result<T, WorkerErr>
     where
         F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, WorkerErr>>,
+        Fut: Future<Output = Result<T, SqlxError>>,
     {
         let mut attempts = 0;
 
@@ -88,7 +95,7 @@ impl BentoClient {
                 Err(e) => {
                     if attempts >= MAX_REQUEST_RETRIES {
                         tracing::warn!("Taskdb request failed, no more retries: {e}");
-                        return Err(WorkerErr::TaskDbConnectionFailed);
+                        return Err(WorkerErr::TaskDbSqlxErr(e));
                     }
 
                     tracing::warn!("Taskdb request failed, retrying (err={})", e);
@@ -96,9 +103,13 @@ impl BentoClient {
             }
         }
     }
-    async fn get_stark_job_status(&self, job_id: &str) -> Result<SessionStatusRes> {
+    async fn get_stark_job_status(&self, job_id: &str, user_id: &str) -> Result<SessionStatusRes> {
         tracing::debug!("Requesting stark job status");
-        let client = Client::from_parts(self.api_url.clone(), String::new(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(
+            self.api_url.clone(),
+            user_id.to_string(),
+            risc0_zkvm::VERSION,
+        )?;
 
         let session = SessionId::new(job_id.to_string());
 
@@ -110,9 +121,13 @@ impl BentoClient {
         Ok(status)
     }
 
-    async fn get_snark_job_status(&self, job_id: &str) -> Result<SnarkStatusRes> {
+    async fn get_snark_job_status(&self, job_id: &str, user_id: &str) -> Result<SnarkStatusRes> {
         tracing::debug!("Requesting snark job status");
-        let client = Client::from_parts(self.api_url.clone(), String::new(), risc0_zkvm::VERSION)?;
+        let client = Client::from_parts(
+            self.api_url.clone(),
+            user_id.to_string(),
+            risc0_zkvm::VERSION,
+        )?;
 
         let session = SnarkId::new(job_id.to_string());
 
@@ -136,10 +151,8 @@ impl BentoAPI for BentoClient {
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .connect(taskdb_url)
-            .await
-            .context(format!(
-                "Failed to connect to worker {worker_id} taskdb ({taskdb_url})",
-            ))?;
+            .await?;
+
         Ok(Self {
             worker_id: worker_id.to_string(),
             api_url: String::from(api_url),
@@ -172,7 +185,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(session) => Ok(BentoUuid::from(session.uuid)),
-                Err(e) => Err(WorkerErr::BentoApiErr(e)),
+                Err(e) => Err(e),
             }
         })
         .await
@@ -194,18 +207,12 @@ impl BentoAPI for BentoClient {
 
             match compression {
                 CompressType::Groth16 => {
-                    let session = client
-                        .create_snark(reqs.session_id.clone())
-                        .await
-                        .context("Failed to submit job to worker")?;
+                    let session = client.create_snark(reqs.session_id.clone()).await?;
 
                     Ok(session.uuid)
                 }
                 CompressType::Blake3Groth16 => {
-                    let id = client
-                        .shrink_bitvm2(reqs.session_id.clone())
-                        .await
-                        .context("Failed to submit blake3groth16 job to worker")?;
+                    let id = client.shrink_bitvm2(reqs.session_id.clone()).await?;
                     Ok(id.uuid)
                 }
                 CompressType::None => panic!("Unsupported compression type"),
@@ -214,29 +221,36 @@ impl BentoAPI for BentoClient {
         .await
     }
 
-    async fn get_job_status(&self, job_id: &BentoUuid, proof_type: ProofType) -> Result<JobStatus> {
+    async fn get_job_status(
+        &self,
+        job_id: &BentoUuid,
+        user_id: &str,
+        proof_type: ProofType,
+    ) -> Result<JobStatus> {
         match proof_type {
             ProofType::Stark => {
-                let status = self.get_stark_job_status(job_id).await?;
+                let status = self.get_stark_job_status(job_id, user_id).await?;
                 Ok(status.into())
             }
             ProofType::Snark => {
-                let status = self.get_snark_job_status(job_id).await?;
+                let status = self.get_snark_job_status(job_id, user_id).await?;
                 Ok(status.into())
             }
         }
     }
 
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr> {
-        tracing::debug!("Requesting taskdb job state"); // TODO: Specify worker id, or otherwise add context
+        tracing::debug!(
+            "Requesting taskdb job state for job {job_id} on worker {}",
+            self.worker_id
+        );
 
         let job_id = Uuid::parse_str(job_id).expect("Failed to parse UUID");
 
         Self::taskdb_with_retry(|| async move {
             let res: Result<JobState, sqlx::Error> = sqlx_execute_with_metrics(
-                sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1 AND user_id = $2")
+                sqlx::query_scalar("SELECT state FROM jobs WHERE id = $1")
                     .bind(job_id)
-                    .bind(DEFAULT_TASKDB_USER_ID)
                     .fetch_one(&self.pool),
                 self.metrics.clone(),
                 &self.worker_id,
@@ -245,7 +259,7 @@ impl BentoAPI for BentoClient {
 
             match res {
                 Ok(state) => Ok(state.into()),
-                Err(e) => Err(WorkerErr::TaskDbSqlxErr(e)),
+                Err(e) => Err(e),
             }
         })
         .await
@@ -267,5 +281,17 @@ impl BentoAPI for BentoClient {
         .context("Failed to get task output as exec response")?;
 
         Ok(res.0)
+    }
+
+    async fn ping(&self) -> Result<(), WorkerErr> {
+        let url = format!("{}/health", self.api_url);
+        let res = reqwest::get(url)
+            .await
+            .context("Failed to ping bento API")?;
+
+        match res.status() {
+            StatusCode::OK => Ok(()),
+            _ => Err(WorkerErr::PingFailed(res.status())),
+        }
     }
 }

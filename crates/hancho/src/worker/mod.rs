@@ -110,7 +110,6 @@ impl<B: BentoAPI> Worker<B> {
         bento_api.clone().ping().await?;
 
         if let Some(metrics) = &metrics {
-            metrics.inc_worker_count();
             metrics.set_expected_cycles(id, cfg.max_cycles);
         }
 

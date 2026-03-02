@@ -1,4 +1,4 @@
-use crate::db::types::WorkerId;
+use crate::db::types::{BentoJobState, WorkerId};
 use chrono::{DateTime, Utc};
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
@@ -119,6 +119,32 @@ impl WorkerMetrics {
     pub fn set_worker_state_counts(&self, online: i64, offline: i64) {
         self.worker_online_count.set(online);
         self.worker_offline_count.set(offline);
+    }
+
+    pub fn set_worker_job_state_count(
+        &self,
+        worker_id: &str,
+        state: &BentoJobState,
+        count: i64,
+    ) {
+        let labels = WorkerLabels {
+            worker_id: worker_id.to_string(),
+        };
+
+        match state {
+            BentoJobState::Running => {
+                let gauge = self.running_jobs_count.get_or_create(&labels);
+                gauge.set(count);
+            }
+            BentoJobState::Succeeded => {
+                let gauge = self.completed_jobs_count.get_or_create(&labels);
+                gauge.set(count);
+            }
+            BentoJobState::Failed => {
+                let gauge = self.failed_jobs_count.get_or_create(&labels);
+                gauge.set(count);
+            }
+        }
     }
 
     pub fn inc_running_jobs(&self, worker_id: WorkerId) {

@@ -3,6 +3,7 @@ use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
+use crate::metrics::Metrics;
 use crate::worker::api::BentoAPI;
 use crate::worker::errors::WorkerErr;
 use crate::worker::{Worker, WorkerConfig, WorkerState};
@@ -66,15 +67,26 @@ impl<B> WorkerRegistry<B>
 where
     B: BentoAPI,
 {
-    pub async fn sync_worker_state_metrics(&self) {
-        if let Some(metrics) = &self.metrics {
-            match self.db.get_worker_state_counts().await {
-                Ok((online, offline)) => {
-                    metrics.set_worker_state_counts(online, offline);
+    pub async fn sync_metrics(&self, metrics: &Metrics) {
+        match self.db.get_worker_state_counts().await {
+            Ok((online, offline)) => {
+                metrics.worker.set_worker_state_counts(online, offline);
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker state metrics: {e}");
+            }
+        }
+
+        match self.db.get_worker_job_state_counts().await {
+            Ok(counts) => {
+                for (worker_id, state, count) in counts {
+                    metrics
+                        .worker
+                        .set_worker_job_state_count(&worker_id, &state, count);
                 }
-                Err(e) => {
-                    tracing::error!("Failed to sync worker state metrics: {e}");
-                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker job metrics: {e}");
             }
         }
     }

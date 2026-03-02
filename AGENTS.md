@@ -29,6 +29,9 @@ RUST_LOG=debug cargo test --test test_create_job -- --nocapture
 # Run the server
 cargo run --bin hancho -- --db-path ./hancho.db --poll-interval 10 --bind-addr 0.0.0.0:8081 \
   --s3-bucket <bucket> --s3-access-key <key> --s3-secret-key <secret> --s3-url <url>
+  
+# Format code
+cargo fmt
 ```
 
 The workspace root is at the repo root; the sole crate is `crates/hancho`.

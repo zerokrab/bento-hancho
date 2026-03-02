@@ -164,7 +164,8 @@ mod tests {
         let (queue_tx, _) = tokio::sync::mpsc::channel(100);
 
         let registry: Arc<WorkerRegistry<MockBentoClient>> = Arc::new(
-            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), queue_tx, None).await?,
+            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, queue_tx, None)
+                .await?,
         );
         let queue = JobQueue::new(db.clone(), registry_tx);
 

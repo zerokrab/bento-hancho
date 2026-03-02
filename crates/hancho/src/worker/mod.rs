@@ -93,6 +93,7 @@ pub struct Worker<B> {
     job_updates: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
     monitor_cancel: Mutex<Option<CancellationToken>>,
+    timeout_multiplier: f64,
 }
 
 impl<B: BentoAPI> Worker<B> {
@@ -103,6 +104,7 @@ impl<B: BentoAPI> Worker<B> {
         db: Arc<HanchoSQLiteDB>,
         job_updates: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
+        timeout_multiplier: f64,
     ) -> Result<Self, WorkerErr> {
         let bento_api = Arc::new(B::new(id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
 
@@ -122,6 +124,7 @@ impl<B: BentoAPI> Worker<B> {
             job_updates,
             metrics,
             monitor_cancel: Mutex::new(None),
+            timeout_multiplier,
         })
     }
 
@@ -178,7 +181,7 @@ impl<B: BentoAPI> Worker<B> {
         match state {
             Ok(BentoJobState::Running) => {
                 tracing::debug!("Job is still running");
-                if job.is_overdue() {
+                if job.is_overdue(self.timeout_multiplier, Utc::now()) {
                     tracing::debug!(
                         "Job should have completed by {}, marking failed",
                         job.expected_by.unwrap_or(DateTime::<Utc>::MIN_UTC)
@@ -420,7 +423,8 @@ mod tests {
             taskdb_url: "".to_string(),
             max_cycles: 1000,
         };
-        let worker = Worker::new(&id, &worker_config, db.clone(), tx.clone(), None).await?;
+        let worker =
+            Worker::new(&id, &worker_config, db.clone(), tx.clone(), None, 2.0).await?;
         db.upsert_worker(&id, &worker_config).await?;
 
         Ok(worker)

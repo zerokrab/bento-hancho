@@ -1,13 +1,13 @@
 use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType};
-use crate::metrics::worker::{sqlx_execute_with_metrics, WorkerMetrics};
+use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use bonsai_sdk::non_blocking::{Client, SessionId, SnarkId};
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use reqwest::StatusCode;
-use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use std::future::Future;
 use std::sync::Arc;
 use taskdb::{JobState, SqlxError};
@@ -313,17 +313,18 @@ impl BentoAPI for BentoClient {
         let uuid = Uuid::parse_str(job_id).context("Unable to parse job id as uuid")?;
 
         Self::taskdb_with_retry(|| async move {
-            let res: Result<sqlx::types::Json<ExecutorResp>, sqlx::Error> = sqlx_execute_with_metrics(
-                sqlx::query_scalar(
-                    "SELECT output FROM tasks WHERE job_id = $1 AND task_id = 'init'",
+            let res: Result<sqlx::types::Json<ExecutorResp>, sqlx::Error> =
+                sqlx_execute_with_metrics(
+                    sqlx::query_scalar(
+                        "SELECT output FROM tasks WHERE job_id = $1 AND task_id = 'init'",
+                    )
+                    .bind(uuid)
+                    .fetch_one(&self.pool),
+                    self.metrics.clone(),
+                    &self.worker_id,
+                    "get_taskdb_exec_stats",
                 )
-                .bind(uuid)
-                .fetch_one(&self.pool),
-                self.metrics.clone(),
-                &self.worker_id,
-                "get_taskdb_exec_stats",
-            )
-            .await;
+                .await;
 
             match res {
                 Ok(stats) => Ok(stats.0),

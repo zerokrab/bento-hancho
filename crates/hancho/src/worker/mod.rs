@@ -423,8 +423,7 @@ mod tests {
             taskdb_url: "".to_string(),
             max_cycles: 1000,
         };
-        let worker =
-            Worker::new(&id, &worker_config, db.clone(), tx.clone(), None, 2.0).await?;
+        let worker = Worker::new(&id, &worker_config, db.clone(), tx.clone(), None, 2.0).await?;
         db.upsert_worker(&id, &worker_config).await?;
 
         Ok(worker)

@@ -31,7 +31,6 @@ struct Args {
     api_args: api::ApiArgs,
 }
 
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();

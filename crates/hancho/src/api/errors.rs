@@ -77,7 +77,9 @@ impl IntoResponse for AppError {
             Self::ImageIdMismatch(_, _) => StatusCode::BAD_REQUEST,
             Self::ImgAlreadyExists(_) | Self::InputAlreadyExists(_) => StatusCode::NO_CONTENT,
             Self::ReceiptMissing(_) => StatusCode::NOT_FOUND,
-            Self::RegistrationErr(WorkerRegistryErr::WorkerDoesNotExist(_)) => StatusCode::NOT_FOUND,
+            Self::RegistrationErr(WorkerRegistryErr::WorkerDoesNotExist(_)) => {
+                StatusCode::NOT_FOUND
+            }
             Self::RegistrationErr(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::InternalErr(_) | Self::DbError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };

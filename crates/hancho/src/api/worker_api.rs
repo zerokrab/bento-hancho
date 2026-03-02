@@ -2,10 +2,10 @@ use crate::api::errors::AppError;
 use crate::api::rest_api::AppState;
 use crate::db::types::WorkerId;
 use crate::worker::WorkerConfig;
-use crate::worker_registry::{WorkerRegistryErr, WorkerInfo};
-use anyhow::{anyhow, Result};
+use crate::worker_registry::{WorkerInfo, WorkerRegistryErr};
+use anyhow::{Result, anyhow};
 use axum::extract::{Path, State};
-use axum::routing::{delete, get, put};
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use std::sync::Arc;
 
@@ -52,9 +52,9 @@ async fn get_worker(
 ) -> Result<Json<WorkerInfo>, AppError> {
     match state.worker_registry.get_worker_info(&worker_id).await {
         Ok(Some(r)) => Ok(Json(r)),
-        Ok(None) => Err(AppError::RegistrationErr(WorkerRegistryErr::WorkerDoesNotExist(
-            worker_id,
-        ))),
+        Ok(None) => Err(AppError::RegistrationErr(
+            WorkerRegistryErr::WorkerDoesNotExist(worker_id),
+        )),
         Err(e) => Err(AppError::RegistrationErr(e)),
     }
 }
@@ -62,6 +62,11 @@ async fn get_worker(
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/workers", get(list_workers))
-        .route("/workers/:id", put(register_worker).get(get_worker).delete(deregister_worker))
+        .route(
+            "/workers/:id",
+            put(register_worker)
+                .get(get_worker)
+                .delete(deregister_worker),
+        )
         .with_state(state)
 }

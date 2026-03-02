@@ -1,7 +1,12 @@
+# syntax=docker/dockerfile:1.7
+
 FROM rust:1.91-bookworm AS chef
 
 RUN apt-get -qq update && apt-get install -y -q \
-    pkg-config curl clang git build-essential
+    pkg-config curl clang git build-essential sccache
+
+ENV RUSTC_WRAPPER=/usr/bin/sccache \
+    SCCACHE_DIR=/var/cache/sccache
 
 RUN cargo install cargo-chef
 WORKDIR /build
@@ -12,9 +17,15 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 COPY --from=planner /build/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN --mount=type=cache,id=sccache,target=/var/cache/sccache \
+    --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git \
+    cargo chef cook --release --recipe-path recipe.json
 COPY . .
-RUN cargo build --release -p hancho
+RUN --mount=type=cache,id=sccache,target=/var/cache/sccache \
+    --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-git,target=/usr/local/cargo/git \
+    cargo build --release -p hancho
 
 FROM debian:bookworm-slim AS runtime
 

@@ -35,4 +35,3 @@ impl JobQueueMetrics {
         gauge.set(count);
     }
 }
-

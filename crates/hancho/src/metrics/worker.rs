@@ -15,8 +15,10 @@ pub struct WorkerLabels {
 }
 
 #[derive(Clone, Eq, Hash, PartialEq, Debug, EncodeLabelSet)]
-pub struct TaskdbRequestLabels {
+pub struct ExternalRequestLabels {
     pub worker_id: String,
+    pub api_type: String,
+    pub request_type: String,
     pub status: String,
 }
 
@@ -32,7 +34,8 @@ pub struct WorkerMetrics {
     expected_cycles_per_second: Family<WorkerLabels, Gauge>,
 
     taskdb_request_duration: Family<WorkerLabels, Histogram>,
-    taskdb_request_count: Family<TaskdbRequestLabels, Counter>,
+
+    external_request_count: Family<ExternalRequestLabels, Counter>,
 }
 
 impl WorkerMetrics {
@@ -53,7 +56,7 @@ impl WorkerMetrics {
             Family::<WorkerLabels, Histogram>::new_with_constructor(|| {
                 Histogram::new(exponential_buckets(0.005, 2.0, 10))
             });
-        let taskdb_request_count = Family::<TaskdbRequestLabels, Counter>::default();
+        let external_request_count = Family::<ExternalRequestLabels, Counter>::default();
 
         registry.register(
             "worker_online_count",
@@ -98,9 +101,9 @@ impl WorkerMetrics {
             taskdb_request_duration.clone(),
         );
         registry.register(
-            "worker_taskdb_request_total",
-            "Total number of taskdb requests.",
-            taskdb_request_count.clone(),
+            "worker_external_request_total",
+            "Total number of external requests from workers (taskdb + bento_api) by type and status.",
+            external_request_count.clone(),
         );
 
         Self {
@@ -112,7 +115,7 @@ impl WorkerMetrics {
             actual_cycles_per_second,
             expected_cycles_per_second,
             taskdb_request_duration,
-            taskdb_request_count,
+            external_request_count,
         }
     }
 
@@ -121,12 +124,7 @@ impl WorkerMetrics {
         self.worker_offline_count.set(offline);
     }
 
-    pub fn set_worker_job_state_count(
-        &self,
-        worker_id: &str,
-        state: &BentoJobState,
-        count: i64,
-    ) {
+    pub fn set_worker_job_state_count(&self, worker_id: &str, state: &BentoJobState, count: i64) {
         let labels = WorkerLabels {
             worker_id: worker_id.to_string(),
         };
@@ -200,11 +198,19 @@ impl WorkerMetrics {
         m.observe(duration);
     }
 
-    pub fn inc_taskdb_request_count(&self, worker_id: &str, status: &str) {
+    pub fn inc_external_request_count(
+        &self,
+        worker_id: &str,
+        api_type: &str,
+        request_type: &str,
+        status: &str,
+    ) {
         let m = self
-            .taskdb_request_count
-            .get_or_create(&TaskdbRequestLabels {
+            .external_request_count
+            .get_or_create(&ExternalRequestLabels {
                 worker_id: String::from(worker_id),
+                api_type: api_type.to_string(),
+                request_type: request_type.to_string(),
                 status: status.to_string(),
             });
         m.inc();
@@ -215,6 +221,7 @@ pub async fn sqlx_execute_with_metrics<F, T>(
     f: F,
     metrics: Option<Arc<WorkerMetrics>>,
     worker_id: &str,
+    request_type: &str,
 ) -> anyhow::Result<T, sqlx::Error>
 where
     F: Future<Output = anyhow::Result<T, sqlx::Error>>,
@@ -229,7 +236,7 @@ where
 
             let status = if result.is_ok() { "success" } else { "failure" };
 
-            metrics.inc_taskdb_request_count(worker_id, status);
+            metrics.inc_external_request_count(worker_id, "taskdb", request_type, status);
 
             result
         }

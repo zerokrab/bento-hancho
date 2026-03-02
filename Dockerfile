@@ -1,4 +1,3 @@
-## Use the newer Dockerfile frontend so we can use cache mounts.
 # syntax=docker/dockerfile:1.7
 
 FROM rust:1.91-bookworm AS chef

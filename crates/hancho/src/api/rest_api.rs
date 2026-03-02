@@ -651,6 +651,11 @@ async fn health_check() -> StatusCode {
 
 pub(crate) const GET_METRICS_PATH: &str = "/metrics";
 async fn get_metrics(State(state): State<Arc<AppState>>) -> Result<String, AppError> {
+    state
+        .worker_registry
+        .sync_worker_state_metrics()
+        .await;
+
     let mut buffer = String::new();
 
     encode(&mut buffer, &state.metrics.registry).unwrap();

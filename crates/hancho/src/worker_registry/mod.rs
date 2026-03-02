@@ -66,6 +66,19 @@ impl<B> WorkerRegistry<B>
 where
     B: BentoAPI,
 {
+    pub async fn sync_worker_state_metrics(&self) {
+        if let Some(metrics) = &self.metrics {
+            match self.db.get_worker_state_counts().await {
+                Ok((online, offline)) => {
+                    metrics.set_worker_state_counts(online, offline);
+                }
+                Err(e) => {
+                    tracing::error!("Failed to sync worker state metrics: {e}");
+                }
+            }
+        }
+    }
+
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,
@@ -179,8 +192,6 @@ where
             config.max_cycles
         );
 
-        if let Some(m) = self.metrics.as_ref() { m.inc_worker_count() }
-
         Ok(())
     }
 
@@ -200,8 +211,6 @@ where
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
             .await?;
-
-        if let Some(m) = self.metrics.as_ref() { m.dec_worker_count() }
 
         tracing::info!("Deregistered worker");
         Ok(())

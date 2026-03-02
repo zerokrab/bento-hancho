@@ -37,7 +37,8 @@ pub struct WorkerMetrics {
 
 impl WorkerMetrics {
     pub fn new(registry: &mut Registry) -> Self {
-        let worker_count = Gauge::default();
+        let worker_online_count = Gauge::default();
+        let worker_offline_count = Gauge::default();
 
         let running_jobs_count = Family::<WorkerLabels, Gauge>::default();
         let completed_jobs_count = Family::<WorkerLabels, Gauge>::default();
@@ -53,6 +54,17 @@ impl WorkerMetrics {
                 Histogram::new(exponential_buckets(0.005, 2.0, 10))
             });
         let taskdb_request_count = Family::<TaskdbRequestLabels, Counter>::default();
+
+        registry.register(
+            "worker_online_count",
+            "Number of workers currently marked Online in the database",
+            worker_online_count.clone(),
+        );
+        registry.register(
+            "worker_offline_count",
+            "Number of workers currently marked Offline in the database",
+            worker_offline_count.clone(),
+        );
 
         registry.register(
             "worker_running_jobs_count",
@@ -104,12 +116,9 @@ impl WorkerMetrics {
         }
     }
 
-    pub fn inc_worker_count(&self) {
-        self.worker_count.inc();
-    }
-
-    pub fn dec_worker_count(&self) {
-        self.worker_count.dec();
+    pub fn set_worker_state_counts(&self, online: i64, offline: i64) {
+        self.worker_online_count.set(online);
+        self.worker_offline_count.set(offline);
     }
 
     pub fn inc_running_jobs(&self, worker_id: WorkerId) {

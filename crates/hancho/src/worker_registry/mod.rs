@@ -23,6 +23,7 @@ pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
     pub workers: WorkerMap<Worker<B>>,
     worker_poll_interval_secs: u64,
+    timeout_multiplier: f64,
     queue_tx: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -94,6 +95,7 @@ where
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,
+        timeout_multiplier: f64,
         queue_tx: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, WorkerRegistryErr> {
@@ -109,8 +111,15 @@ where
 
             let worker_metrics = metrics.clone();
 
-            if let Ok(worker) =
-                Worker::<B>::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await
+            if let Ok(worker) = Worker::<B>::new(
+                &id,
+                &cfg,
+                db.clone(),
+                queue_tx.clone(),
+                worker_metrics,
+                timeout_multiplier,
+            )
+            .await
             {
                 let worker = Arc::new(worker);
 
@@ -134,6 +143,7 @@ where
             db,
             workers: map,
             worker_poll_interval_secs,
+            timeout_multiplier,
             queue_tx,
             metrics,
         })
@@ -185,6 +195,7 @@ where
                 self.db.clone(),
                 self.queue_tx.clone(),
                 self.metrics.clone(),
+                self.timeout_multiplier,
             )
             .await?,
         );
@@ -366,6 +377,7 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
             Duration::MAX.as_secs(),
+            2.0,
             sender,
             None,
         )
@@ -428,6 +440,7 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
             Duration::MAX.as_secs(),
+            2.0,
             sender,
             None,
         )
@@ -446,7 +459,7 @@ mod tests {
         let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
-            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
+            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, sender, None).await?;
 
         let (worker1_id, _) = init_worker_registry(1, &registry).await?;
         let (worker2_id, _) = init_worker_registry(2, &registry).await?;

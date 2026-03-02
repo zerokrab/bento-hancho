@@ -40,7 +40,7 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
     let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
     let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
-    let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, queue_tx, None).await?);
+    let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, 2.0, queue_tx, None).await?);
 
     let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
 

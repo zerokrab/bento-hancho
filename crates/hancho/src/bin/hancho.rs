@@ -15,11 +15,17 @@ struct Args {
     #[clap(long)]
     db_path: String,
 
+    /// Interval (secs) for polling workers for job status
     #[clap(long = "poll-interval")]
     bento_poll_interval: u64,
 
+    /// Output logs in json format
     #[clap(long = "json", default_value = "false")]
     json_logs: bool,
+
+    /// Multiplier applied to estimated job duration to set the timeout threshold
+    #[clap(long = "timeout-multiplier", default_value_t = 2.0)]
+    timeout_multiplier: f64,
 
     #[clap(flatten)]
     api_args: api::ApiArgs,
@@ -59,6 +65,7 @@ async fn main() -> Result<()> {
         WorkerRegistry::new(
             db.clone(),
             args.bento_poll_interval,
+            args.timeout_multiplier,
             queue_tx,
             Some(metrics.worker.clone()),
         )

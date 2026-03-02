@@ -29,6 +29,9 @@ RUST_LOG=debug cargo test --test test_create_job -- --nocapture
 # Run the server
 cargo run --bin hancho -- --db-path ./hancho.db --poll-interval 10 --bind-addr 0.0.0.0:8081 \
   --s3-bucket <bucket> --s3-access-key <key> --s3-secret-key <secret> --s3-url <url>
+  
+# Format code
+cargo fmt
 ```
 
 The workspace root is at the repo root; the sole crate is `crates/hancho`.
@@ -59,7 +62,7 @@ HTTP Request → Axum API Task
 - **`worker_registry/`** — Tracks all worker instances, allocates jobs to the least-busy worker (load balancing), handles worker online/offline state.
 - **`worker/`** — Represents one Bento instance. Polls Bento via REST and TaskDB for job status changes, reports changes back to JobQueue via mpsc.
 - **`db/`** — SQLite via sqlx with WAL mode. Auto-migrates on startup from `migrations/1_hanchodb.sql`.
-- **`metrics/`** — Prometheus metrics (exposed at `/metrics`). Separate registries for API and worker metrics.
+- **`metrics/`** — Prometheus metrics (exposed at `/metrics`). See `crates/hancho/src/metrics/AGENTS.md` for more information.
 
 ### Key Concepts
 

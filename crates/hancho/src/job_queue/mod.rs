@@ -4,6 +4,7 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
 pub(crate) use crate::job_queue::worker_updates::JobQueueMsg;
 use crate::job_queue::worker_updates::handle_worker_update;
+use crate::metrics::Metrics;
 use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
@@ -121,6 +122,19 @@ impl JobQueue {
         let job = self.db.get_job_request(job_id).await?;
 
         Ok(job.status)
+    }
+
+    pub async fn sync_metrics(&self, metrics: &Metrics) {
+        match self.db.get_request_state_counts().await {
+            Ok(counts) => {
+                for (state, count) in counts {
+                    metrics.job_queue.set_request_state_count(&state, count);
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync request metrics: {e}");
+            }
+        }
     }
 
     pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {

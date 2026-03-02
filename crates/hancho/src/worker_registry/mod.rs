@@ -2,6 +2,7 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
+use crate::metrics::Metrics;
 use crate::metrics::worker::WorkerMetrics;
 use crate::worker::api::BentoAPI;
 use crate::worker::errors::WorkerErr;
@@ -66,6 +67,30 @@ impl<B> WorkerRegistry<B>
 where
     B: BentoAPI,
 {
+    pub async fn sync_metrics(&self, metrics: &Metrics) {
+        match self.db.get_worker_state_counts().await {
+            Ok((online, offline)) => {
+                metrics.worker.set_worker_state_counts(online, offline);
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker state metrics: {e}");
+            }
+        }
+
+        match self.db.get_worker_job_state_counts().await {
+            Ok(counts) => {
+                for (worker_id, state, count) in counts {
+                    metrics
+                        .worker
+                        .set_worker_job_state_count(&worker_id, &state, count);
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker job metrics: {e}");
+            }
+        }
+    }
+
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,
@@ -151,8 +176,6 @@ where
                 config.taskdb_url,
                 config.max_cycles
             );
-
-            return Ok(());
         }
 
         let worker = Arc::new(
@@ -193,18 +216,13 @@ where
             .remove(worker_id)
             .ok_or(WorkerRegistryErr::WorkerDoesNotExist(worker_id.clone()))?;
 
-        match worker.shutdown().await {
-            Ok(()) => {}
-            Err(e) => tracing::error!("Worker {worker_id} shutdown failed: {e}"),
+        if let Err(e) = worker.shutdown().await {
+            tracing::error!("Worker shutdown failed. err={e}");
         }
 
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
             .await?;
-
-        if let Some(metrics) = &self.metrics {
-            metrics.dec_worker_count();
-        }
 
         tracing::info!("Deregistered worker");
         Ok(())

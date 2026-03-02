@@ -75,6 +75,68 @@ impl HanchoSQLiteDB {
         }
     }
 
+    pub async fn get_worker_state_counts(&self) -> Result<(i64, i64), HanchoDbErr> {
+        let rows: Vec<SqliteRow> =
+            sqlx::query("SELECT state, COUNT(*) as count FROM workers GROUP BY state")
+                .fetch_all(&self.pool)
+                .await?;
+
+        let mut online = 0_i64;
+        let mut offline = 0_i64;
+
+        for row in rows {
+            let state: WorkerState = row.get("state");
+            let count: i64 = row.get("count");
+
+            match state {
+                WorkerState::Online => online = count,
+                WorkerState::Offline => offline = count,
+            }
+        }
+
+        Ok((online, offline))
+    }
+
+    pub async fn get_worker_job_state_counts(
+        &self,
+    ) -> Result<Vec<(WorkerId, BentoJobState, i64)>, HanchoDbErr> {
+        let rows: Vec<SqliteRow> = sqlx::query(
+            "SELECT worker_id, state, COUNT(*) as count FROM worker_jobs GROUP BY worker_id, state",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let mut counts = Vec::new();
+
+        for row in rows {
+            let worker_id: WorkerId = row.get("worker_id");
+            let state: BentoJobState = row.get("state");
+            let count: i64 = row.get("count");
+
+            counts.push((worker_id, state, count));
+        }
+
+        Ok(counts)
+    }
+
+    pub async fn get_request_state_counts(&self) -> Result<Vec<(BentoJobState, i64)>, HanchoDbErr> {
+        let rows: Vec<SqliteRow> =
+            sqlx::query("SELECT state, COUNT(*) as count FROM requests GROUP BY state")
+                .fetch_all(&self.pool)
+                .await?;
+
+        let mut counts = Vec::new();
+
+        for row in rows {
+            let state: BentoJobState = row.get("state");
+            let count: i64 = row.get("count");
+
+            counts.push((state, count));
+        }
+
+        Ok(counts)
+    }
+
     pub async fn update_worker_state(
         &self,
         worker_id: &WorkerId,

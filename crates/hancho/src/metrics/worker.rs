@@ -21,7 +21,8 @@ pub struct TaskdbRequestLabels {
 }
 
 pub struct WorkerMetrics {
-    worker_count: Gauge,
+    worker_online_count: Gauge,
+    worker_offline_count: Gauge,
 
     running_jobs_count: Family<WorkerLabels, Gauge>,
     completed_jobs_count: Family<WorkerLabels, Gauge>,
@@ -91,7 +92,8 @@ impl WorkerMetrics {
         );
 
         Self {
-            worker_count,
+            worker_online_count,
+            worker_offline_count,
             running_jobs_count,
             completed_jobs_count,
             failed_jobs_count,

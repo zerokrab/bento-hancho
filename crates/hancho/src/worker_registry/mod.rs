@@ -151,8 +151,6 @@ where
                 config.taskdb_url,
                 config.max_cycles
             );
-
-            return Ok(());
         }
 
         let worker = Arc::new(
@@ -181,6 +179,8 @@ where
             config.max_cycles
         );
 
+        if let Some(m) = self.metrics.as_ref() { m.inc_worker_count() }
+
         Ok(())
     }
 
@@ -193,18 +193,15 @@ where
             .remove(worker_id)
             .ok_or(WorkerRegistryErr::WorkerDoesNotExist(worker_id.clone()))?;
 
-        match worker.shutdown().await {
-            Ok(()) => {}
-            Err(e) => tracing::error!("Worker {worker_id} shutdown failed: {e}"),
+        if let Err(e) = worker.shutdown().await {
+            tracing::error!("Worker shutdown failed. err={e}");
         }
 
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
             .await?;
 
-        if let Some(metrics) = &self.metrics {
-            metrics.dec_worker_count();
-        }
+        if let Some(m) = self.metrics.as_ref() { m.dec_worker_count() }
 
         tracing::info!("Deregistered worker");
         Ok(())

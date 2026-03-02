@@ -415,8 +415,8 @@ Hancho provides centralized metrics collection across all Workers, enabling comp
 - `worker_failed_jobs_count{worker_id}` - total jobs in `Failed` state per worker
 - `worker_expected_cycles_per_second{worker_id}` - configured proving capacity per worker
 - `worker_actual_cycles_per_second{worker_id}` - observed proving capacity per worker
-- `worker_taskdb_request_duration{worker_id}` - TaskDB query latency per worker
-- `worker_taskdb_request_total{worker_id,status}` - TaskDB query volume per worker, labeled by status (`success` / `failure`)
+- `worker_external_request_total{worker_id,api_type,request_type,status}` - total number of external requests (TaskDB + Bento API) per worker, labeled by API type, logical request type, and status (`success` / `failure`). Each low-level attempt (including retries) increments this counter once.
+- `worker_external_request_duration_seconds{worker_id,api_type,request_type}` - histogram of external request latency in seconds for both TaskDB and Bento API calls, labeled by worker, API type, and logical request type.
 - `request_state_count{state}` - total proof requests by request state (`RUNNING`, `SUCCEEDED`, `FAILED`)
 - `http_requests_total{method,path,status}` - Hancho HTTP request volume by method, route, and status code
 - `http_request_duration` - Hancho HTTP request latency histogram

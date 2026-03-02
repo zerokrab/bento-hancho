@@ -73,9 +73,17 @@ impl BentoClient {
         let mut attempts = 0;
         loop {
             attempts += 1;
+            let start = std::time::Instant::now();
             let result = op().await;
+            let duration = start.elapsed();
 
             if let Some(metrics) = &self.metrics {
+                metrics.observe_external_request_duration(
+                    &self.worker_id,
+                    "bento_api",
+                    request_type,
+                    duration.as_secs_f64(),
+                );
                 let status = if result.is_ok() { "success" } else { "failure" };
                 metrics.inc_external_request_count(
                     &self.worker_id,
@@ -133,9 +141,17 @@ impl BentoClient {
 
         let session = SessionId::new(job_id.to_string());
 
+        let start = std::time::Instant::now();
         let result = session.status(&client).await;
+        let duration = start.elapsed();
 
         if let Some(metrics) = &self.metrics {
+            metrics.observe_external_request_duration(
+                &self.worker_id,
+                "bento_api",
+                "get_job_status_stark",
+                duration.as_secs_f64(),
+            );
             let status_label = if result.is_ok() { "success" } else { "failure" };
             metrics.inc_external_request_count(
                 &self.worker_id,
@@ -161,9 +177,17 @@ impl BentoClient {
 
         let session = SnarkId::new(job_id.to_string());
 
+        let start = std::time::Instant::now();
         let result = session.status(&client).await;
+        let duration = start.elapsed();
 
         if let Some(metrics) = &self.metrics {
+            metrics.observe_external_request_duration(
+                &self.worker_id,
+                "bento_api",
+                "get_job_status_snark",
+                duration.as_secs_f64(),
+            );
             let status_label = if result.is_ok() { "success" } else { "failure" };
             metrics.inc_external_request_count(
                 &self.worker_id,
@@ -327,7 +351,9 @@ impl BentoAPI for BentoClient {
     async fn ping(&self) -> Result<(), WorkerErr> {
         tracing::trace!("Pinging rest_api");
         let url = format!("{}/health", self.api_url);
+        let start = std::time::Instant::now();
         let result = reqwest::get(url.clone()).await;
+        let duration = start.elapsed();
 
         if let Some(metrics) = &self.metrics {
             let status_label = match &result {
@@ -335,6 +361,12 @@ impl BentoAPI for BentoClient {
                 _ => "failure",
             };
 
+            metrics.observe_external_request_duration(
+                &self.worker_id,
+                "bento_api",
+                "ping",
+                duration.as_secs_f64(),
+            );
             metrics.inc_external_request_count(&self.worker_id, "bento_api", "ping", status_label);
         }
 

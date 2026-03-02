@@ -73,13 +73,13 @@ impl From<AnyhowErr> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let code = match self {
+        let code = match &self {
             Self::ImageIdMismatch(_, _) => StatusCode::BAD_REQUEST,
             Self::ImgAlreadyExists(_) | Self::InputAlreadyExists(_) => StatusCode::NO_CONTENT,
             Self::ReceiptMissing(_) => StatusCode::NOT_FOUND,
-            Self::InternalErr(_) | Self::DbError(_) | Self::RegistrationErr(_) => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
+            Self::RegistrationErr(WorkerRegistryErr::WorkerDoesNotExist(_)) => StatusCode::NOT_FOUND,
+            Self::RegistrationErr(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::InternalErr(_) | Self::DbError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
         match self {

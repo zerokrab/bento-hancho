@@ -1,5 +1,4 @@
-use crate::api::worker_api::{WORKER_REGISTER_PATH, WORKER_STATS_PATH};
-use crate::worker_registry::WorkerStats;
+use crate::worker_registry::WorkerInfo;
 use anyhow::{Context, anyhow};
 use reqwest::Url;
 use serde_json::json;
@@ -25,9 +24,14 @@ impl HanchoClient {
         taskdb_url: &str,
         max_cycles: u32,
     ) -> anyhow::Result<()> {
-        let url = Url::from_str(&self.base_url)?.join(WORKER_REGISTER_PATH)?;
+        let path = format!("/workers/{}", worker_id);
+        let url = Url::from_str(&self.base_url)?.join(&path)?;
 
-        let worker_cfg = json!({"id": worker_id, "api_url": api_url, "taskdb_url": taskdb_url, "max_cycles": max_cycles});
+        let worker_cfg = json!({
+            "api_url": api_url,
+            "taskdb_url": taskdb_url,
+            "max_cycles": max_cycles
+        });
 
         let resp = self.client.put(url).json(&worker_cfg).send().await?;
 
@@ -43,8 +47,8 @@ impl HanchoClient {
         }
     }
 
-    pub async fn get_workers_stats(&self) -> anyhow::Result<Vec<WorkerStats>> {
-        let url = Url::from_str(&self.base_url)?.join(WORKER_STATS_PATH)?;
+    pub async fn get_workers_stats(&self) -> anyhow::Result<Vec<WorkerInfo>> {
+        let url = Url::from_str(&self.base_url)?.join("/workers")?;
 
         let resp = self.client.get(url.clone()).send().await?;
 
@@ -57,7 +61,7 @@ impl HanchoClient {
             ));
         }
 
-        let state: Vec<WorkerStats> = resp
+        let state: Vec<WorkerInfo> = resp
             .json()
             .await
             .context("Failed to deserialize worker state response")?;

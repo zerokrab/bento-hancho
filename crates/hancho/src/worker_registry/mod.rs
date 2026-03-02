@@ -35,6 +35,14 @@ pub struct WorkerStats {
     pub running_jobs: Vec<JobRequestId>,
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct WorkerInfo {
+    pub id: WorkerId,
+    pub config: WorkerConfig,
+    pub is_online: bool,
+    pub running_jobs: Vec<JobRequestId>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum WorkerRegistryMsg {
     // Initiate a job to fulfill the request on an available worker.
@@ -291,6 +299,52 @@ where
         }
 
         Ok(stats)
+    }
+
+    pub async fn get_workers_info(&self) -> Result<Vec<WorkerInfo>, WorkerRegistryErr> {
+        let mut infos = vec![];
+        for (id, cfg) in self.db.get_all_worker_configs().await? {
+            let state = self.db.get_worker_state(&id).await?;
+            let running_jobs = self
+                .db
+                .get_running_worker_jobs(&id)
+                .await?
+                .iter()
+                .map(|w| w.request_id.clone())
+                .collect();
+            infos.push(WorkerInfo {
+                id: id.clone(),
+                config: cfg,
+                is_online: state == WorkerState::Online,
+                running_jobs,
+            });
+        }
+        Ok(infos)
+    }
+
+    pub async fn get_worker_info(
+        &self,
+        id: &WorkerId,
+    ) -> Result<Option<WorkerInfo>, WorkerRegistryErr> {
+        let cfg = match self.db.get_worker_config(id).await {
+            Ok(c) => c,
+            Err(HanchoDbErr::SqlErr(sqlx::Error::RowNotFound)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let state = self.db.get_worker_state(id).await?;
+        let running_jobs = self
+            .db
+            .get_running_worker_jobs(id)
+            .await?
+            .iter()
+            .map(|w| w.request_id.clone())
+            .collect();
+        Ok(Some(WorkerInfo {
+            id: id.clone(),
+            config: cfg,
+            is_online: state == WorkerState::Online,
+            running_jobs,
+        }))
     }
 
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {

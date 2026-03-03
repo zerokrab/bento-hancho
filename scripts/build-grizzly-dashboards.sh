@@ -20,16 +20,15 @@ for f in dashboards/*.json; do
   # Prefer the Grafana UID if present; fall back to filename.
   resource_name="${uid:-$name}"
 
-  jq -n \
-    --argfile dash "$f" \
+  jq \
     --arg name "$resource_name" \
     --arg folder "Hancho" \
     '{
       apiVersion: "grizzly.grafana.com/v1alpha1",
       kind: "Dashboard",
       metadata: { name: $name, folder: $folder },
-      spec: $dash
-    }' > "$OUTPUT_DIR/${resource_name}.grr.json"
+      spec: .
+    }' "$f" > "$OUTPUT_DIR/${resource_name}.grr.json"
 done
 
 echo "Generated Grizzly resources in $OUTPUT_DIR:"

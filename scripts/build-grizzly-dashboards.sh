@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Build Grizzly Dashboard resources from Grafana JSON dashboards.
+# Set ENVIRONMENT=staging to append "-staging" to the dashboard uids
 # Usage: build-grizzly-dashboards.sh [output_dir]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,12 +24,14 @@ for f in dashboards/*.json; do
   jq \
     --arg name "$resource_name" \
     --arg folder "$GRAFANA_FOLDER" \
+    --arg env "${ENVIRONMENT:-}" \
     '{
       apiVersion: "grizzly.grafana.com/v1alpha1",
       kind: "Dashboard",
       metadata: { name: $name, folder: $folder },
       spec: .
-    }' "$f" > "$OUTPUT_DIR/${resource_name}.grr.json"
+    }
+    | if $env == "staging" and .spec.uid then .spec.uid = .spec.uid + "-staging" else . end' "$f" > "$OUTPUT_DIR/${resource_name}.grr.json"
 done
 
 echo "Generated Grizzly resources in $OUTPUT_DIR:"

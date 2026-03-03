@@ -52,6 +52,7 @@ jobs:
         run: bash scripts/build-grizzly-dashboards.sh
         env:
           GRAFANA_FOLDER: ${{ github.event_name == 'pull_request' && 'hancho-staging' || 'hancho' }}
+          ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'staging' || 'production' }}
 
       - name: Diff folders
         run: for f in dashboards/*.yaml; do grr diff "$f"; done

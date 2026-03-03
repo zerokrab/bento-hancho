@@ -12,7 +12,8 @@ RUN cargo install cargo-chef
 WORKDIR /build
 
 FROM chef AS planner
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY crates/hancho/Cargo.toml crates/hancho/
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder

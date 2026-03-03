@@ -1,6 +1,7 @@
 **/target
 *.db
 *.sqlite
+recipe.json
 .idea/
 .DS_Store
 .worktrees/

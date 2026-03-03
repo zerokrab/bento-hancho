@@ -1,7 +1,7 @@
 # Deploy Grafana dashboards to a self-hosted Grafana instance using Grizzly.
 #
-# - Push to main: deploys to production Grafana (folder "Hancho", dashboard UID bento-hancho-workers).
-# - Pull requests: deploys to staging Grafana in folder "Hancho (Staging)" with UID bento-hancho-workers-staging.
+# - Push to main: deploys to production Grafana folder "Hancho"
+# - Pull requests: deploys to staging Grafana in folder "Hancho (Staging)"
 #
 # The workflow connects to Tailscale so the runner can reach Grafana.
 #
@@ -18,10 +18,12 @@ on:
     branches: [main]
     paths:
       - "dashboards/**"
+      - "scripts/build-grizzly-dashboards.sh"
       - ".github/workflows/deploy-grafana.yml"
   pull_request:
     paths:
       - "dashboards/**"
+      - "scripts/build-grizzly-dashboards.sh"
       - ".github/workflows/deploy-grafana.yml"
 
 jobs:
@@ -48,6 +50,8 @@ jobs:
 
       - name: Build Grizzly resources from JSON dashboards
         run: bash scripts/build-grizzly-dashboards.sh
+        env:
+          GRAFANA_FOLDER: ${{ github.event_name == 'pull_request' && 'hancho-staging' || 'hancho' }}
 
       - name: Diff folders/dashboards (YAML)
         run: grr diff dashboards/*.yaml

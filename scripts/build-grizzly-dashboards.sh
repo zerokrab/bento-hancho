@@ -22,7 +22,7 @@ for f in dashboards/*.json; do
 
   jq \
     --arg name "$resource_name" \
-    --arg folder "Hancho" \
+    --arg folder "hancho" \
     '{
       apiVersion: "grizzly.grafana.com/v1alpha1",
       kind: "Dashboard",

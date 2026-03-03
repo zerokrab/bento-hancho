@@ -50,7 +50,7 @@ jobs:
         run: bash scripts/build-grizzly-dashboards.sh
 
       - name: Diff dashboards (preview changes)
-        run: grr diff tmp/grizzly-dash/*.grr.json
+        run: grr diff dashboards/*.yaml tmp/grizzly-dash/*.grr.json
 
       - name: Deploy dashboards
-        run: grr apply tmp/grizzly-dash/*.grr.json
+        run: grr apply dashboards/*.yaml tmp/grizzly-dash/*.grr.json

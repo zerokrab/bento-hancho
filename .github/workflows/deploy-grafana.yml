@@ -37,6 +37,14 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
+      # TODO: Remove ping since IP can change
+      - name: Check Tailscale connection
+        continue-on-error: true
+        run: |
+          tailscale status --peers
+          tailscale ping 100.118.98.52
+          curl -i -v ${{ secrets.GRAFANA_URL }}
+
       - name: Install Grizzly
         run: |
           curl -fsSL https://github.com/grafana/grizzly/releases/latest/download/grr-linux-amd64 \

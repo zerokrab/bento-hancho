@@ -47,8 +47,7 @@ jobs:
       - name: Deploy preview dashboards (PR only)
         if: github.event_name == 'pull_request'
         run: |
-          grr apply dashboards/ \
-            --override 'Dashboard.metadata.folder=preview-pr-${{ github.event.number }}'
+          grr apply dashboards/ --folder preview-pr-${{ github.event.number }}
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}

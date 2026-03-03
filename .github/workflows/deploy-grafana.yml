@@ -28,6 +28,9 @@ jobs:
   deploy:
     name: Deploy to Grafana
     runs-on: ubuntu-latest
+    env:
+      GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+      GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

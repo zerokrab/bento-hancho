@@ -6,3 +6,4 @@ recipe.json
 .DS_Store
 .worktrees/
 dashboards/workers-grr.json
+tmp/

@@ -43,47 +43,11 @@ jobs:
             -o /usr/local/bin/grr
           chmod +x /usr/local/bin/grr
 
-      # On PRs: deploy to a preview folder scoped to the PR number
-      - name: Deploy preview dashboards (PR only)
-        if: github.event_name == 'pull_request'
-        run: |
-          grr apply dashboards/*.yaml --folder preview-pr-${{ github.event.number }}
-        env:
-          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
-          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+      - name: Build Grizzly resources from JSON dashboards
+        run: bash scripts/build-grizzly-dashboards.sh
 
       - name: Diff dashboards (preview changes)
-        if: github.event_name == 'push'
-        run: grr diff dashboards/*.yaml
+        run: grr diff tmp/grizzly-dash/*.grr.json
 
       - name: Deploy dashboards
-        if: github.event_name == 'push'
-        run: grr apply dashboards/*.yaml
-
-  cleanup:
-    name: Cleanup PR Preview
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Connect to Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-
-      - name: Install Grizzly
-        run: |
-          curl -fsSL https://github.com/grafana/grizzly/releases/latest/download/grr-linux-amd64 \
-            -o /usr/local/bin/grr
-          chmod +x /usr/local/bin/grr
-
-      - name: Delete preview dashboards
-        run: |
-          grr delete dashboards/*.yaml \
-            --override 'Dashboard.metadata.folder=preview-pr-${{ github.event.number }}'
-        env:
-          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
-          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+        run: grr apply tmp/grizzly-dash/*.grr.json

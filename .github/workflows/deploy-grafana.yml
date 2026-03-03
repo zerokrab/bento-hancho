@@ -53,14 +53,14 @@ jobs:
         env:
           GRAFANA_FOLDER: ${{ github.event_name == 'pull_request' && 'hancho-staging' || 'hancho' }}
 
-      - name: Diff folders/dashboards (YAML)
-        run: grr diff dashboards/*.yaml
+      - name: Diff folders
+        run: for f in dashboards/*.yaml; do grr diff "$f"; done
 
-      - name: Diff dashboards (generated JSON)
-        run: grr diff tmp/grizzly-dash/*.json
+      - name: Diff dashboards
+        run: for f in tmp/grizzly-dash/*.json; do grr diff "$f"; done
 
       - name: Deploy folders/dashboards (YAML)
-        run: grr apply dashboards/*.yaml
+        run: for f in dashboards/*.yaml; do grr apply "$f"; done
 
       - name: Deploy dashboards (generated JSON)
-        run: grr apply tmp/grizzly-dash/*.json
+        run: for f in tmp/grizzly-dash/*.json; do grr apply "$f"; done

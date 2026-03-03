@@ -441,6 +441,6 @@ spec:
   timepicker: {}
   timezone: ''
   title: Bento Hancho Workers
-  uid: bento-hancho-workers
+  uid: hancho-workers
   version: 1
   weekStart: ''

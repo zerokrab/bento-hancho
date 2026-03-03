@@ -1,0 +1,54 @@
+# Deploy Grafana dashboards to a self-hosted Grafana instance using Grizzly.
+# Runs on push to main when dashboard definitions change.
+#
+# The workflow connects to Tailscale so the runner can reach Grafana on your tailnet.
+#
+# Required secrets:
+#   GRAFANA_URL     - Root URL of Grafana (use Tailscale hostname, e.g. https://grafana.your-tailnet.ts.net or http://100.x.x.x:3000)
+#   GRAFANA_TOKEN   - Service account token or API key with Editor/Admin rights
+#   TAILSCALE_AUTHKEY - Ephemeral, reusable auth key (tag identity recommended). Create in Tailscale admin → Settings → Keys.
+
+
+name: Deploy Grafana dashboards
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dashboards/**"
+      - ".github/workflows/deploy-grafana.yml"
+
+jobs:
+  deploy:
+    name: Deploy to Grafana
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Generate Grizzly resources
+        run: |
+          # Folder "Hancho" (applied first), then dashboard in that folder
+          jq -n --slurpfile d dashboards/workers.json \
+            '[
+              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "DashboardFolder", metadata: {name: "hancho"}, spec: {title: "Hancho"}},
+              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "Dashboard", metadata: {name: "bento-hancho-workers", folder: "hancho"}, spec: ($d[0] | del(.id))}
+            ]' \
+            > dashboards/workers-grr.json
+
+      - name: Apply dashboards with Grizzly
+        env:
+          GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+        run: |
+          docker run --rm --network host \
+            -v "${{ github.workspace }}":/work -w /work \
+            -e GRAFANA_URL \
+            -e GRAFANA_TOKEN \
+            grafana/grizzly:0.7.1 \
+            grr apply dashboards/workers-grr.json

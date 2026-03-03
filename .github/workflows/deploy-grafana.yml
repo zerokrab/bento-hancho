@@ -47,18 +47,18 @@ jobs:
       - name: Deploy preview dashboards (PR only)
         if: github.event_name == 'pull_request'
         run: |
-          grr apply dashboards/ --folder preview-pr-${{ github.event.number }}
+          grr apply dashboards/*.yaml --folder preview-pr-${{ github.event.number }}
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
 
       - name: Diff dashboards (preview changes)
         if: github.event_name == 'push'
-        run: grr diff dashboards/
+        run: grr diff dashboards/*.yaml
 
       - name: Deploy dashboards
         if: github.event_name == 'push'
-        run: grr apply dashboards/
+        run: grr apply dashboards/*.yaml
 
   cleanup:
     name: Cleanup PR Preview
@@ -82,7 +82,7 @@ jobs:
 
       - name: Delete preview dashboards
         run: |
-          grr delete dashboards/ \
+          grr delete dashboards/*.yaml \
             --override 'Dashboard.metadata.folder=preview-pr-${{ github.event.number }}'
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}

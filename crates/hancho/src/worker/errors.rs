@@ -13,6 +13,9 @@ pub enum WorkerErr {
     BentoApiConnectionFailed,
     #[error("Request to bento api failed: {0}")]
     BentoApiErr(#[from] bonsai_sdk::SdkErr),
+    #[error("Taskdb connection failed, url={url}: {source}")]
+    TaskDbConnectionFailed { url: String, source: sqlx::Error },
+
     #[error("Taskdb error: {0}")]
     TaskDbSqlxErr(sqlx::Error),
     #[error("Ping failed, status code: {0}")]

@@ -222,7 +222,7 @@ pub mod bento_api_mock {
             _taskdb_url: &str,
             _api_url: &str,
             _metrics: Option<Arc<WorkerMetrics>>,
-        ) -> Result<Self>
+        ) -> Result<Self, WorkerErr>
         where
             Self: Sized,
         {

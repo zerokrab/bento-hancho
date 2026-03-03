@@ -24,7 +24,7 @@ pub trait BentoAPI: Send + Sync + 'static {
         taskdb_url: &str,
         api_url: &str,
         metrics: Option<Arc<WorkerMetrics>>,
-    ) -> Result<Self>
+    ) -> Result<Self, WorkerErr>
     where
         Self: Sized;
     async fn create_stark_job(
@@ -188,11 +188,15 @@ impl BentoAPI for BentoClient {
         taskdb_url: &str,
         api_url: &str,
         metrics: Option<Arc<WorkerMetrics>>,
-    ) -> Result<Self> {
+    ) -> Result<Self, WorkerErr> {
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .connect(taskdb_url)
-            .await?;
+            .await
+            .map_err(|e| WorkerErr::TaskDbConnectionFailed {
+                url: taskdb_url.to_string(),
+                source: e,
+            })?;
 
         Ok(Self {
             worker_id: worker_id.to_string(),

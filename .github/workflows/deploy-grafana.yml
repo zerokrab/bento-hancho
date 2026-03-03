@@ -28,7 +28,6 @@ jobs:
   deploy:
     name: Deploy to Grafana
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,36 +37,37 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Generate Grizzly resources
+      - name: Install Grizzly
         run: |
-          jq -n --slurpfile d dashboards/workers.json \
-            '[
-              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "DashboardFolder", metadata: {name: "hancho"}, spec: {title: "Hancho"}},
-              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "Dashboard", metadata: {name: "bento-hancho-workers", folder: "hancho"}, spec: ($d[0] | del(.id))}
-            ]' \
-            > dashboards/workers-grr.json
+          curl -fsSL https://github.com/grafana/grizzly/releases/latest/download/grr-linux-amd64 \
+            -o /usr/local/bin/grr
+          chmod +x /usr/local/bin/grr
 
-      - name: Apply dashboards with Grizzly
+      # On PRs: deploy to a preview folder scoped to the PR number
+      - name: Deploy preview dashboards (PR only)
+        if: github.event_name == 'pull_request'
+        run: |
+          grr apply dashboards/ \
+            --override 'Dashboard.metadata.folder=preview-pr-${{ github.event.number }}'
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
-        run: |
-          docker run --rm --network host \
-            -v "${{ github.workspace }}":/work -w /work \
-            -e GRAFANA_URL \
-            -e GRAFANA_TOKEN \
-            grafana/grizzly:0.7.1 \
-            grr apply dashboards/workers-grr.json
 
-  deploy-staging:
-    name: Deploy staging (PR)
+      - name: Diff dashboards (preview changes)
+        if: github.event_name == 'push'
+        run: grr diff dashboards/
+
+      - name: Deploy dashboards
+        if: github.event_name == 'push'
+        run: grr apply dashboards/
+
+  cleanup:
+    name: Cleanup PR Preview
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      pull-requests: write
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+
     steps:
-      - name: Checkout
+      - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Connect to Tailscale
@@ -75,24 +75,16 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Generate Grizzly resources (staging)
+      - name: Install Grizzly
         run: |
-          # Staging folder and dashboard UID so production is not overwritten
-          jq -n --slurpfile d dashboards/workers.json \
-            '[
-              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "DashboardFolder", metadata: {name: "hancho-staging"}, spec: {title: "Hancho (Staging)"}},
-              {apiVersion: "grizzly.grafana.com/v1alpha1", kind: "Dashboard", metadata: {name: "bento-hancho-workers-staging", folder: "hancho-staging"}, spec: (($d[0] | del(.id)) | .uid = "bento-hancho-workers-staging" | .title = "Bento Hancho Workers (Staging)")}
-            ]' \
-            > dashboards/workers-grr.json
+          curl -fsSL https://github.com/grafana/grizzly/releases/latest/download/grr-linux-amd64 \
+            -o /usr/local/bin/grr
+          chmod +x /usr/local/bin/grr
 
-      - name: Apply dashboards with Grizzly
+      - name: Delete preview dashboards
+        run: |
+          grr delete dashboards/ \
+            --override 'Dashboard.metadata.folder=preview-pr-${{ github.event.number }}'
         env:
           GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
           GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
-        run: |
-          docker run --rm --network host \
-            -v "${{ github.workspace }}":/work -w /work \
-            -e GRAFANA_URL \
-            -e GRAFANA_TOKEN \
-            grafana/grizzly:0.7.1 \
-            grr apply dashboards/workers-grr.json

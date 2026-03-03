@@ -49,8 +49,14 @@ jobs:
       - name: Build Grizzly resources from JSON dashboards
         run: bash scripts/build-grizzly-dashboards.sh
 
-      - name: Diff dashboards (preview changes)
-        run: grr diff dashboards/*.yaml tmp/grizzly-dash/*.grr.json
+      - name: Diff folders/dashboards (YAML)
+        run: grr diff dashboards/*.yaml
 
-      - name: Deploy dashboards
-        run: grr apply dashboards/*.yaml tmp/grizzly-dash/*.grr.json
+      - name: Diff dashboards (generated JSON)
+        run: grr diff tmp/grizzly-dash/*.json
+
+      - name: Deploy folders/dashboards (YAML)
+        run: grr apply dashboards/*.yaml
+
+      - name: Deploy dashboards (generated JSON)
+        run: grr apply tmp/grizzly-dash/*.json

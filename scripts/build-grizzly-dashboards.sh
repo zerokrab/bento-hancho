@@ -19,7 +19,13 @@ for f in dashboards/*.json; do
   uid="$(jq -r '.uid // empty' "$f")"
 
   # Prefer the Grafana UID if present; fall back to filename.
-  resource_name="${uid:-$name}"
+  # When ENVIRONMENT=staging, append "-staging" so resource_name matches spec.uid.
+  base_name="${uid:-$name}"
+  if [ "${ENVIRONMENT:-}" = "staging" ] && [ -n "$base_name" ]; then
+    resource_name="${base_name}-staging"
+  else
+    resource_name="$base_name"
+  fi
 
   jq \
     --arg name "$resource_name" \

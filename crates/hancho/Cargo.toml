@@ -8,10 +8,6 @@ edition = { workspace = true }
 name = "hancho"
 path = "src/bin/hancho.rs"
 
-[[bin]]
-name = "hancho-client"
-path = "src/bin/hancho-client.rs"
-
 [dependencies]
 anyhow = "1.0.100"
 async-trait = "0.1.89"

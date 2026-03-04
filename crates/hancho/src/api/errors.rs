@@ -59,6 +59,7 @@ impl AppError {
             Self::ReceiptMissing(_) => "ReceiptMissing",
             Self::DbError(_) => "DbError",
             Self::InternalErr(_) => "InternalErr",
+            Self::RegistrationErr(WorkerRegistryErr::NoWorkersOnline) => "NoWorkersOnline",
             Self::RegistrationErr(_) => "RegistrationErr",
         }
         .into()
@@ -79,6 +80,9 @@ impl IntoResponse for AppError {
             Self::ReceiptMissing(_) => StatusCode::NOT_FOUND,
             Self::RegistrationErr(WorkerRegistryErr::WorkerDoesNotExist(_)) => {
                 StatusCode::NOT_FOUND
+            }
+            Self::RegistrationErr(WorkerRegistryErr::NoWorkersOnline) => {
+                StatusCode::SERVICE_UNAVAILABLE
             }
             Self::RegistrationErr(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::InternalErr(_) | Self::DbError(_) => StatusCode::INTERNAL_SERVER_ERROR,

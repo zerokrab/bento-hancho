@@ -100,6 +100,12 @@ where
         }
     }
 
+    /// Returns true if at least one worker is currently online.
+    pub async fn has_online_worker(&self) -> Result<bool, WorkerRegistryErr> {
+        let (online, _offline) = self.db.get_worker_state_counts().await?;
+        Ok(online > 0)
+    }
+
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,

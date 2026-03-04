@@ -5,5 +5,4 @@ recipe.json
 .idea/
 .DS_Store
 .worktrees/
-dashboards/workers-grr.json
 tmp/

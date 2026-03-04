@@ -1,6 +1,7 @@
 pub use crate::api::AppState;
 use crate::api::errors::AppError;
 use crate::db::types::JobStatus;
+use crate::worker_registry::WorkerRegistryErr;
 use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
@@ -237,6 +238,16 @@ async fn prove_stark(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(stark_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
         .create_stark_request(&stark_req, &api_key)
@@ -363,6 +374,16 @@ async fn prove_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
         .create_snark_request(&start_req, CompressType::Groth16, &api_key)
@@ -380,6 +401,16 @@ async fn prove_blake3_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(snark_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
         .create_snark_request(&snark_req, CompressType::Blake3Groth16, &api_key)

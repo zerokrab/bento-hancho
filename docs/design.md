@@ -371,14 +371,15 @@ Workers report status changes back to the JobQueue via a shared `mpsc` sender (t
 
 Hancho is configured entirely via CLI arguments. All parameters have sensible defaults.
 
-| Argument | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `--listen` | No | `0.0.0.0:8080` | API listen address and port |
-| `--db` | No | `hancho.db` | Path to SQLite database file |
-| `--max-retries` | No | `2` | Max retry attempts per request (3 total attempts) |
-| `--poll-interval` | No | `10s` | Interval for polling Worker Bento instances for job status |
-| `--timeout-multiplier` | No | `2.0` | Multiplier applied to estimated job duration to determine timeout threshold |
+| Argument | Required | Default | Description                                                                                                                                         |
+|----------|----------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--db` | No | `hancho.db` | Path to SQLite database file                                                                                                                        |
+| `--json` | No | `false` | Output logs in json format                                                                                                                       |
+| `--listen` | No | `0.0.0.0:8080` | API listen address and port                                                                                                                         |
+| `--max-retries` | No | `2` | Max retry attempts per request (3 total attempts)                                                                                                   |
+| `--poll-interval` | No | `10s` | Interval for polling Worker Bento instances for job status                                                                                          |
 | `--s3-external-url` | No | *(none)* | Base URL to use when returning S3 URIs to clients. If set, Hancho rewrites S3 URLs in responses to use this host instead of the internal S3 address. |
+| `--timeout-multiplier` | No | `2.0` | Multiplier applied to estimated job duration to determine timeout threshold                                                                         |
 
 ## Operational Considerations
 
@@ -407,19 +408,18 @@ MinIO is deployed alongside Hancho on a single machine. If MinIO is unavailable,
 
 Hancho provides centralized metrics collection across all Workers, enabling comprehensive system monitoring.
 
-- `worker_online_count` - number of workers currently online
-- `worker_offline_count` - number of workers currently offline
-- `running_jobs_count` - total jobs in running state per worker
-- `completed_jobs_count` - total jobs in succeeded state per worker
-- `failed_jobs_count` - total jobs in failed state per worker
-- `expected_cycles_per_sec` - configured capacity per worker
-- `actual_cycles_per_sec` - observed cycle capacity per worker
-- `taskdb_request_duration` - query latency to each worker's TaskDB
-- `taskdb_request_count` - query volume to each worker's TaskDB
-- `bentoapi_request_duration` - query latency to each worker's REST API
-- `bentoapi_request_count` - query volume to each worker's REST API
-- `hancho_api_request_duration` - query latency to Hancho's API
-- `hancho_api_request_count` - query volume to Hancho's API
+- `worker_online_count` - number of workers currently marked `Online` in the database
+- `worker_offline_count` - number of workers currently marked `Offline` in the database
+- `worker_running_jobs_count{worker_id}` - total jobs in `Running` state per worker
+- `worker_completed_jobs_count{worker_id}` - total jobs in `Succeeded` state per worker
+- `worker_failed_jobs_count{worker_id}` - total jobs in `Failed` state per worker
+- `worker_expected_cycles_per_second{worker_id}` - configured proving capacity per worker
+- `worker_actual_cycles_per_second{worker_id}` - observed proving capacity per worker
+- `worker_external_request_total{worker_id,api_type,request_type,status}` - total number of external requests (TaskDB + Bento API) per worker, labeled by API type, logical request type, and status (`success` / `failure`). Each low-level attempt (including retries) increments this counter once.
+- `worker_external_request_duration_seconds{worker_id,api_type,request_type}` - histogram of external request latency in seconds for both TaskDB and Bento API calls, labeled by worker, API type, and logical request type.
+- `request_state_count{state}` - total proof requests by request state (`RUNNING`, `SUCCEEDED`, `FAILED`)
+- `http_requests_total{method,path,status}` - Hancho HTTP request volume by method, route, and status code
+- `http_request_duration` - Hancho HTTP request latency histogram
 
 **Derived Metrics:**
 - Aggregate proving capacity across all workers

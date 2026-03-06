@@ -1,57 +1,72 @@
-use crate::api::rest_api::{AppError, AppState};
+use crate::api::errors::AppError;
+use crate::api::rest_api::AppState;
 use crate::db::types::WorkerId;
-use crate::worker_registry::WorkerStats;
-use crate::worker_registry::worker::WorkerConfig;
-use anyhow::{Context, Result, anyhow};
+use crate::worker::WorkerConfig;
+use crate::worker_registry::{WorkerInfo, WorkerRegistryErr};
+use anyhow::{Result, anyhow};
 use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use std::sync::Arc;
-
-pub const WORKER_REGISTER_PATH: &str = "/workers/register/:worker_id";
 
 async fn register_worker(
     State(state): State<Arc<AppState>>,
     Path(worker_id): Path<WorkerId>,
     Json(worker_config): Json<WorkerConfig>,
 ) -> Result<(), AppError> {
-    state
+    let res = state
         .worker_registry
         .register_worker(&worker_id, &worker_config)
-        .await
-        .context("Failed to register worker")?;
+        .await;
 
-    Ok(())
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) => Err(AppError::RegistrationErr(e)),
+    }
 }
 
-pub const WORKER_DEREGISTER_PATH: &str = "/workers/deregister/:worker_id";
 async fn deregister_worker(
     State(state): State<Arc<AppState>>,
-    Path(worker_id): Path<String>,
+    Path(worker_id): Path<WorkerId>,
 ) -> Result<(), AppError> {
-    state
-        .worker_registry
-        .deregister_worker(&worker_id)
-        .await
-        .context("Failed to register worker")?;
+    let res = state.worker_registry.deregister_worker(&worker_id).await;
 
-    Ok(())
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) => Err(AppError::RegistrationErr(e)),
+    }
 }
 
-pub const WORKER_STATS_PATH: &str = "/workers/stats";
-async fn get_worker_statuses(
+async fn list_workers(
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Vec<WorkerStats>>, AppError> {
-    match state.worker_registry.get_workers_stats().await {
-        Ok(stats) => Ok(Json(stats)),
+) -> Result<Json<Vec<WorkerInfo>>, AppError> {
+    match state.worker_registry.get_workers_info().await {
+        Ok(infos) => Ok(Json(infos)),
         Err(e) => Err(AppError::InternalErr(anyhow!(e.to_string()))),
+    }
+}
+
+async fn get_worker(
+    State(state): State<Arc<AppState>>,
+    Path(worker_id): Path<WorkerId>,
+) -> Result<Json<WorkerInfo>, AppError> {
+    match state.worker_registry.get_worker_info(&worker_id).await {
+        Ok(Some(r)) => Ok(Json(r)),
+        Ok(None) => Err(AppError::RegistrationErr(
+            WorkerRegistryErr::WorkerDoesNotExist(worker_id),
+        )),
+        Err(e) => Err(AppError::RegistrationErr(e)),
     }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route(WORKER_REGISTER_PATH, put(register_worker))
-        .route(WORKER_DEREGISTER_PATH, get(deregister_worker))
-        .route(WORKER_STATS_PATH, get(get_worker_statuses))
+        .route("/workers", get(list_workers))
+        .route(
+            "/workers/:id",
+            put(register_worker)
+                .get(get_worker)
+                .delete(deregister_worker),
+        )
         .with_state(state)
 }

@@ -2,10 +2,11 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::errors::HanchoDbErr;
 use crate::db::types::{JobRequestId, WorkerId};
 use crate::job_queue::JobQueueMsg;
+use crate::metrics::Metrics;
 use crate::metrics::worker::WorkerMetrics;
-use crate::worker_registry::worker::api::BentoAPI;
-use crate::worker_registry::worker::errors::WorkerErr;
-use crate::worker_registry::worker::{Worker, WorkerConfig, WorkerState};
+use crate::worker::api::BentoAPI;
+use crate::worker::errors::WorkerErr;
+use crate::worker::{Worker, WorkerConfig, WorkerState};
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -14,8 +15,7 @@ use thiserror::Error;
 use tokio::spawn;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc::{Receiver, Sender};
-
-pub mod worker;
+use tracing::instrument;
 
 type WorkerMap<W> = Arc<RwLock<HashMap<WorkerId, Arc<W>>>>;
 
@@ -23,6 +23,7 @@ pub struct WorkerRegistry<B: BentoAPI> {
     db: Arc<HanchoSQLiteDB>,
     pub workers: WorkerMap<Worker<B>>,
     worker_poll_interval_secs: u64,
+    timeout_multiplier: f64,
     queue_tx: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
 }
@@ -31,6 +32,14 @@ pub struct WorkerRegistry<B: BentoAPI> {
 pub struct WorkerStats {
     pub id: WorkerId,
     pub cfg: WorkerConfig,
+    pub running_jobs: Vec<JobRequestId>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WorkerInfo {
+    pub id: WorkerId,
+    pub config: WorkerConfig,
+    pub is_online: bool,
     pub running_jobs: Vec<JobRequestId>,
 }
 
@@ -53,6 +62,9 @@ pub enum WorkerRegistryErr {
     #[error("Worker with id {0} does not exist")]
     WorkerDoesNotExist(WorkerId),
 
+    #[error("No workers online")]
+    NoWorkersOnline,
+
     #[error("Database error: {0}")]
     DatabaseError(#[from] HanchoDbErr),
 
@@ -64,9 +76,40 @@ impl<B> WorkerRegistry<B>
 where
     B: BentoAPI,
 {
+    pub async fn sync_metrics(&self, metrics: &Metrics) {
+        match self.db.get_worker_state_counts().await {
+            Ok((online, offline)) => {
+                metrics.worker.set_worker_state_counts(online, offline);
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker state metrics: {e}");
+            }
+        }
+
+        match self.db.get_worker_job_state_counts().await {
+            Ok(counts) => {
+                for (worker_id, state, count) in counts {
+                    metrics
+                        .worker
+                        .set_worker_job_state_count(&worker_id, &state, count);
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync worker job metrics: {e}");
+            }
+        }
+    }
+
+    /// Returns true if at least one worker is currently online.
+    pub async fn has_online_worker(&self) -> Result<bool, WorkerRegistryErr> {
+        let (online, _offline) = self.db.get_worker_state_counts().await?;
+        Ok(online > 0)
+    }
+
     pub async fn new(
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,
+        timeout_multiplier: f64,
         queue_tx: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
     ) -> Result<Self, WorkerRegistryErr> {
@@ -75,27 +118,46 @@ where
         let configs = db.get_all_worker_configs().await?;
 
         for (id, cfg) in configs {
-            let worker_metrics = metrics.clone();
-            let worker = Arc::new(
-                Worker::new(&id, &cfg, db.clone(), queue_tx.clone(), worker_metrics).await?,
-            );
-
-            match worker
-                .clone()
-                .start_monitor(worker_poll_interval_secs)
-                .await
-            {
-                Ok(()) => {}
-                Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+            if db.get_worker_state(&id).await? == WorkerState::Offline {
+                tracing::debug!("Worker {} is offline, skipping", id);
+                continue;
             }
 
-            map.write().await.insert(id, worker);
+            let worker_metrics = metrics.clone();
+
+            if let Ok(worker) = Worker::<B>::new(
+                &id,
+                &cfg,
+                db.clone(),
+                queue_tx.clone(),
+                worker_metrics,
+                timeout_multiplier,
+            )
+            .await
+            {
+                let worker = Arc::new(worker);
+
+                match worker
+                    .clone()
+                    .start_monitor(worker_poll_interval_secs)
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) => return Err(WorkerRegistryErr::WorkerInitializationFailed(e)),
+                }
+
+                map.write().await.insert(id, worker);
+            } else {
+                tracing::debug!("Worker {} ping failed, removing", id);
+                db.remove_worker(&id).await?;
+            }
         }
 
         Ok(Self {
             db,
             workers: map,
             worker_poll_interval_secs,
+            timeout_multiplier,
             queue_tx,
             metrics,
         })
@@ -106,30 +168,22 @@ where
             while let Some(update) = registry_rx.recv().await {
                 match update {
                     WorkerRegistryMsg::DeregisterWorker(worker_id) => {
-                        match self.deregister_worker(&worker_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!("Failed to deregister worker {}: {}", worker_id, e);
-                            }
+                        if let Err(e) = self.deregister_worker(&worker_id).await {
+                            tracing::error!("Failed to deregister worker {worker_id}. err={e}");
                         }
                     }
                     WorkerRegistryMsg::RunJob(request_id) => {
-                        match self.allocate_job(&request_id).await {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::error!(
-                                    "Failed to handle RunJob message for request {}: {}",
-                                    request_id,
-                                    e
-                                );
-                            }
+                        if let Err(e) = self.allocate_job(&request_id).await {
+                            tracing::error!(
+                                "Failed to handle RunJob message for request {request_id}. err={e}",
+                            );
                         }
                     }
                 }
             }
         });
     }
-
+    #[instrument(skip_all, name = "", fields(worker_id = id))]
     pub async fn register_worker(
         &self,
         id: &WorkerId,
@@ -141,14 +195,11 @@ where
             self.db.upsert_worker(id, config).await?;
 
             tracing::info!(
-                "Re-registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-                id,
+                "Re-registered worker (api_url={}, taskdb_url={}, max_cycles={})",
                 config.api_url,
                 config.taskdb_url,
                 config.max_cycles
             );
-
-            return Ok(());
         }
 
         let worker = Arc::new(
@@ -158,6 +209,7 @@ where
                 self.db.clone(),
                 self.queue_tx.clone(),
                 self.metrics.clone(),
+                self.timeout_multiplier,
             )
             .await?,
         );
@@ -171,8 +223,7 @@ where
         self.db.upsert_worker(id, config).await?;
 
         tracing::info!(
-            "Registered worker {} (api_url={}, taskdb_url={}, max_cycles={})",
-            id,
+            "Registered worker (api_url={}, taskdb_url={}, max_cycles={})",
             config.api_url,
             config.taskdb_url,
             config.max_cycles
@@ -181,6 +232,7 @@ where
         Ok(())
     }
 
+    #[instrument(skip(self), name = "")]
     pub async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
         let worker = self
             .workers
@@ -189,20 +241,15 @@ where
             .remove(worker_id)
             .ok_or(WorkerRegistryErr::WorkerDoesNotExist(worker_id.clone()))?;
 
-        match worker.shutdown().await {
-            Ok(()) => {}
-            Err(e) => tracing::error!("Worker {worker_id} shutdown failed: {e}"),
+        if let Err(e) = worker.shutdown().await {
+            tracing::error!("Worker shutdown failed. err={e}");
         }
 
         self.db
             .update_worker_state(worker_id, WorkerState::Offline)
             .await?;
 
-        if let Some(metrics) = &self.metrics {
-            metrics.dec_worker_count();
-        }
-
-        tracing::info!("Deregistered worker {}", worker_id);
+        tracing::info!("Deregistered worker");
         Ok(())
     }
 
@@ -260,7 +307,57 @@ where
         Ok(stats)
     }
 
+    pub async fn get_workers_info(&self) -> Result<Vec<WorkerInfo>, WorkerRegistryErr> {
+        let mut infos = vec![];
+        for (id, cfg) in self.db.get_all_worker_configs().await? {
+            let state = self.db.get_worker_state(&id).await?;
+            let running_jobs = self
+                .db
+                .get_running_worker_jobs(&id)
+                .await?
+                .iter()
+                .map(|w| w.request_id.clone())
+                .collect();
+            infos.push(WorkerInfo {
+                id: id.clone(),
+                config: cfg,
+                is_online: state == WorkerState::Online,
+                running_jobs,
+            });
+        }
+        Ok(infos)
+    }
+
+    pub async fn get_worker_info(
+        &self,
+        id: &WorkerId,
+    ) -> Result<Option<WorkerInfo>, WorkerRegistryErr> {
+        let cfg = match self.db.get_worker_config(id).await {
+            Ok(c) => c,
+            Err(HanchoDbErr::SqlErr(sqlx::Error::RowNotFound)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let state = self.db.get_worker_state(id).await?;
+        let running_jobs = self
+            .db
+            .get_running_worker_jobs(id)
+            .await?
+            .iter()
+            .map(|w| w.request_id.clone())
+            .collect();
+        Ok(Some(WorkerInfo {
+            id: id.clone(),
+            config: cfg,
+            is_online: state == WorkerState::Online,
+            running_jobs,
+        }))
+    }
+
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+        if self.workers.read().await.is_empty() {
+            return Err(WorkerRegistryErr::NoWorkersOnline);
+        }
+
         let prev_jobs = self.db.get_worker_jobs_by_request_id(request_id).await?;
 
         let prev_workers: Vec<WorkerId> = prev_jobs.iter().map(|j| j.worker_id.clone()).collect();
@@ -287,9 +384,19 @@ where
                 );
                 Ok(())
             }
-            Err(e @ (WorkerErr::BentoApiConnectionFailed | WorkerErr::TaskDbConnectionFailed)) => {
+            Err(WorkerErr::BentoApiErr(e)) => {
                 tracing::error!(
                     "Failed to allocate job {} to worker {}: {} Removing worker from registry.",
+                    request_id,
+                    worker_id,
+                    e
+                );
+                self.deregister_worker(&worker_id).await?;
+                Ok(())
+            }
+            Err(WorkerErr::TaskDbSqlxErr(e)) => {
+                tracing::error!(
+                    "Failed to allocate job {} to worker {}. Removing worker from registry. err={}",
                     request_id,
                     worker_id,
                     e
@@ -330,6 +437,7 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
             Duration::MAX.as_secs(),
+            2.0,
             sender,
             None,
         )
@@ -392,6 +500,7 @@ mod tests {
         let registry: WorkerRegistry<MockBentoClient> = WorkerRegistry::<MockBentoClient>::new(
             Arc::new(db.clone()),
             Duration::MAX.as_secs(),
+            2.0,
             sender,
             None,
         )
@@ -410,7 +519,7 @@ mod tests {
         let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
         let (sender, _) = mpsc::channel(100);
         let registry: WorkerRegistry<MockBentoClient> =
-            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), sender, None).await?;
+            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, sender, None).await?;
 
         let (worker1_id, _) = init_worker_registry(1, &registry).await?;
         let (worker2_id, _) = init_worker_registry(2, &registry).await?;

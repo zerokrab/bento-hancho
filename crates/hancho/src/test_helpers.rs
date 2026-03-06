@@ -2,9 +2,9 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::types::{
     BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
+use crate::worker::WorkerConfig;
+use crate::worker::api::BentoAPI;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::WorkerConfig;
-use crate::worker_registry::worker::api::BentoAPI;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::types::Json;
@@ -111,7 +111,7 @@ pub async fn wait_for_channel<T>(c: &mut Receiver<T>) -> Result<Option<T>> {
 pub mod bento_api_mock {
     use super::*;
     use crate::metrics::worker::WorkerMetrics;
-    use crate::worker_registry::worker::errors::WorkerErr;
+    use crate::worker::errors::WorkerErr;
     use anyhow::anyhow;
     use async_trait::async_trait;
     use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
@@ -222,7 +222,7 @@ pub mod bento_api_mock {
             _taskdb_url: &str,
             _api_url: &str,
             _metrics: Option<Arc<WorkerMetrics>>,
-        ) -> Result<Self>
+        ) -> Result<Self, WorkerErr>
         where
             Self: Sized,
         {
@@ -264,6 +264,7 @@ pub mod bento_api_mock {
         async fn get_job_status(
             &self,
             _job_id: &BentoUuid,
+            _user_id: &str,
             proof_type: ProofType,
         ) -> Result<JobStatus> {
             match proof_type {
@@ -306,6 +307,10 @@ pub mod bento_api_mock {
             Ok(queue
                 .pop_front()
                 .ok_or_else(|| WorkerErr::InternalErr(anyhow!("No next exec_stats in mock")))?)
+        }
+
+        async fn ping(&self) -> Result<(), WorkerErr> {
+            Ok(())
         }
     }
 }

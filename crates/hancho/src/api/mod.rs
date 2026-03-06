@@ -1,8 +1,8 @@
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
+use crate::worker::api::BentoClient;
 use crate::worker_registry::WorkerRegistry;
-use crate::worker_registry::worker::api::BentoClient;
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 use workflow_common::s3::S3Client;
 
 pub mod client;
+mod errors;
 mod rest_api;
 pub mod worker_api;
 
@@ -69,6 +70,12 @@ impl AppState {
         )
         .await
         .context("Failed to initialize s3 client / bucket")?;
+
+        // Check if connectable
+        s3_client
+            .list_objects(None)
+            .await
+            .context("S3 connection failed")?;
 
         Ok(Arc::new(Self {
             s3_client,

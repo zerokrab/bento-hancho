@@ -1,12 +1,13 @@
 pub use crate::api::AppState;
+use crate::api::errors::AppError;
 use crate::db::types::JobStatus;
-use anyhow::{Context, Error as AnyhowErr, Result, anyhow};
+use crate::worker_registry::WorkerRegistryErr;
+use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router, async_trait,
     body::{Body, to_bytes},
     extract::{FromRequestParts, Host, Path, State},
     http::{StatusCode, request::Parts},
-    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use bonsai_sdk::responses::{
@@ -17,33 +18,12 @@ use prometheus_client::encoding::text::encode;
 use risc0_zkvm::compute_image_id;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use taskdb::TaskDbErr;
-use thiserror::Error;
 use uuid::Uuid;
 use workflow_common::CompressType;
 use workflow_common::s3::{
     BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
     PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
 };
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct ErrMsg {
-    pub r#type: String,
-    pub msg: String,
-}
-impl ErrMsg {
-    pub fn new(r#type: &str, msg: &str) -> Self {
-        Self {
-            r#type: r#type.into(),
-            msg: msg.into(),
-        }
-    }
-}
-impl std::fmt::Display for ErrMsg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "error_type: {} msg: {}", self.r#type, self.msg)
-    }
-}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct WorkReceiptInfo {
@@ -83,86 +63,6 @@ where
         };
 
         return Ok(ExtractApiKey(api_key_str.to_string()));
-    }
-}
-
-#[derive(Error, Debug)]
-pub enum AppError {
-    #[error("the image name is invalid: {0}")]
-    ImageInvalid(String),
-
-    #[error("The provided imageid already exists: {0}")]
-    ImgAlreadyExists(String),
-
-    #[error("The image id does not match the computed id, req: {0} comp: {1}")]
-    ImageIdMismatch(String, String),
-
-    #[error("The provided inputid already exists: {0}")]
-    InputAlreadyExists(String),
-
-    #[error("The provided receiptid already exists: {0}")]
-    ReceiptAlreadyExists(String),
-
-    #[error("receipt does not exist: {0}")]
-    ReceiptMissing(String),
-
-    #[error("preflight journal does not exist: {0}")]
-    JournalMissing(String),
-
-    #[error("Database error")]
-    DbError(#[from] TaskDbErr),
-
-    #[error("internal error")]
-    InternalErr(AnyhowErr),
-}
-
-impl AppError {
-    fn type_str(&self) -> String {
-        match self {
-            Self::ImageInvalid(_) => "ImageInvalid",
-            Self::ImgAlreadyExists(_) => "ImgAlreadyExists",
-            Self::ImageIdMismatch(_, _) => "ImageIdMismatch",
-            Self::InputAlreadyExists(_) => "InputAlreadyExists",
-            Self::ReceiptAlreadyExists(_) => "ReceiptAlreadyExists",
-            Self::ReceiptMissing(_) => "ReceiptMissing",
-            Self::JournalMissing(_) => "JournalMissing",
-            Self::DbError(_) => "DbError",
-            Self::InternalErr(_) => "InternalErr",
-        }
-        .into()
-    }
-}
-
-impl From<AnyhowErr> for AppError {
-    fn from(err: AnyhowErr) -> Self {
-        Self::InternalErr(err)
-    }
-}
-
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let code = match self {
-            Self::ImageInvalid(_) | Self::ImageIdMismatch(_, _) => StatusCode::BAD_REQUEST,
-            Self::ImgAlreadyExists(_)
-            | Self::InputAlreadyExists(_)
-            | Self::ReceiptAlreadyExists(_) => StatusCode::NO_CONTENT,
-            Self::ReceiptMissing(_) | Self::JournalMissing(_) => StatusCode::NOT_FOUND,
-            Self::InternalErr(_) | Self::DbError(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        };
-
-        match self {
-            Self::ImgAlreadyExists(_) => tracing::debug!("Image exists: {code}, {self:?}"),
-            _ => tracing::error!("api error, code {code}: {self:?}"),
-        }
-
-        (
-            code,
-            Json(ErrMsg {
-                r#type: self.type_str(),
-                msg: self.to_string(),
-            }),
-        )
-            .into_response()
     }
 }
 
@@ -338,9 +238,19 @@ async fn prove_stark(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(stark_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
-        .create_stark_job(&stark_req, &api_key)
+        .create_stark_request(&stark_req, &api_key)
         .await
         .context("Failed to create new start job")?;
 
@@ -352,9 +262,9 @@ async fn prove_stark(
 const STARK_STATUS_PATH: &str = "/sessions/status/:job_id";
 async fn stark_status(
     State(state): State<Arc<AppState>>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
     Path(job_id): Path<Uuid>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
 ) -> Result<Json<SessionStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
@@ -464,9 +374,19 @@ async fn prove_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
-        .create_groth16_job(&start_req, CompressType::Groth16, &api_key)
+        .create_snark_request(&start_req, CompressType::Groth16, &api_key)
         .await
         .context("Failed to create new groth16 job")?;
 
@@ -481,9 +401,19 @@ async fn prove_blake3_groth16(
     ExtractApiKey(api_key): ExtractApiKey,
     Json(snark_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
+    if !state
+        .worker_registry
+        .has_online_worker()
+        .await
+        .map_err(AppError::RegistrationErr)?
+    {
+        return Err(AppError::RegistrationErr(
+            WorkerRegistryErr::NoWorkersOnline,
+        ));
+    }
     let job_id = state
         .job_queue
-        .create_groth16_job(&snark_req, CompressType::Blake3Groth16, &api_key)
+        .create_snark_request(&snark_req, CompressType::Blake3Groth16, &api_key)
         .await
         .context("Failed to create new blake3_groth16 job")?;
 
@@ -495,9 +425,9 @@ async fn prove_blake3_groth16(
 const BLAKE3_GROTH16_STATUS_PATH: &str = "/shrink_bitvm2/status/:job_id";
 async fn blake3_groth16_status(
     State(state): State<Arc<AppState>>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
@@ -526,9 +456,9 @@ async fn blake3_groth16_status(
 const SNARK_STATUS_PATH: &str = "/snark/status/:job_id";
 async fn groth16_status(
     State(state): State<Arc<AppState>>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
@@ -752,6 +682,9 @@ async fn health_check() -> StatusCode {
 
 pub(crate) const GET_METRICS_PATH: &str = "/metrics";
 async fn get_metrics(State(state): State<Arc<AppState>>) -> Result<String, AppError> {
+    state.worker_registry.sync_metrics(&state.metrics).await;
+    state.job_queue.sync_metrics(&state.metrics).await;
+
     let mut buffer = String::new();
 
     encode(&mut buffer, &state.metrics.registry).unwrap();

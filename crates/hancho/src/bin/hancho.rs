@@ -15,8 +15,17 @@ struct Args {
     #[clap(long = "db", default_value = "hancho.db")]
     db_path: String,
 
+    /// Interval (secs) for polling workers for job status
     #[clap(long = "poll-interval")]
     bento_poll_interval: u64,
+
+    /// Output logs in json format
+    #[clap(long = "json", default_value = "false")]
+    json_logs: bool,
+
+    /// Multiplier applied to estimated job duration to set the timeout threshold
+    #[clap(long = "timeout-multiplier", default_value_t = 2.0)]
+    timeout_multiplier: f64,
 
     #[clap(flatten)]
     api_args: api::ApiArgs,
@@ -24,13 +33,22 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let args = Args::parse();
+
+    if args.json_logs {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            )
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            )
+            .init();
+    }
 
     let metrics = Arc::new(Metrics::new());
 
@@ -47,6 +65,7 @@ async fn main() -> Result<()> {
         WorkerRegistry::new(
             db.clone(),
             args.bento_poll_interval,
+            args.timeout_multiplier,
             queue_tx,
             Some(metrics.worker.clone()),
         )

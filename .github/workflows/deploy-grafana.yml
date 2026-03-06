@@ -1,0 +1,67 @@
+# Deploy Grafana dashboards to a self-hosted Grafana instance using Grizzly.
+#
+# - Push to main: deploys to production Grafana folder "Hancho"
+# - Pull requests: deploys to staging Grafana in folder "Hancho (Staging)"
+#
+# The workflow connects to Tailscale so the runner can reach Grafana.
+#
+# Required secrets:
+#   GRAFANA_URL       - Root URL of production Grafana (Tailscale hostname or IP)
+#   GRAFANA_TOKEN     - Service account token with Editor/Admin rights
+#   TAILSCALE_AUTHKEY - Ephemeral, reusable auth key (tag identity recommended)
+
+
+name: Deploy Grafana dashboards
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dashboards/**"
+      - "scripts/build-grizzly-dashboards.sh"
+      - ".github/workflows/deploy-grafana.yml"
+  pull_request:
+    paths:
+      - "dashboards/**"
+      - "scripts/build-grizzly-dashboards.sh"
+      - ".github/workflows/deploy-grafana.yml"
+
+jobs:
+  deploy:
+    name: Deploy to Grafana
+    runs-on: ubuntu-latest
+    env:
+      GRAFANA_URL: ${{ secrets.GRAFANA_URL }}
+      GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Install Grizzly
+        run: |
+          curl -fsSL https://github.com/grafana/grizzly/releases/latest/download/grr-linux-amd64 \
+            -o /usr/local/bin/grr
+          chmod +x /usr/local/bin/grr
+
+      - name: Build Grizzly resources from JSON dashboards
+        run: bash scripts/build-grizzly-dashboards.sh
+        env:
+          GRAFANA_FOLDER: ${{ github.event_name == 'pull_request' && 'hancho-staging' || 'hancho' }}
+          ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'staging' || 'production' }}
+
+      - name: Diff folders
+        run: for f in dashboards/*.yaml; do grr diff "$f"; done
+
+      - name: Diff dashboards
+        run: for f in tmp/grizzly-dash/*.json; do grr diff "$f"; done
+
+      - name: Deploy folders/dashboards (YAML)
+        run: for f in dashboards/*.yaml; do grr apply "$f"; done
+
+      - name: Deploy dashboards (generated JSON)
+        run: for f in tmp/grizzly-dash/*.json; do grr apply "$f"; done

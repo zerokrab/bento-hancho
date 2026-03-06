@@ -6,6 +6,7 @@ use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::sqlite::{SqliteArgumentValue, SqliteRow, SqliteTypeInfo, SqliteValueRef};
 use sqlx::types::Json;
+use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 use workflow_common::CompressType;
 
@@ -85,6 +86,27 @@ pub enum JobParams {
     },
 }
 
+impl Display for JobParams {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stark {
+                image_id,
+                input_id,
+                assumptions,
+                exec_only,
+                exec_cycle_limit,
+            } => write!(
+                f,
+                "image: {image_id}, input: {input_id}, assumptions: {assumptions:?}, exec_only: {exec_only}, exec_cycle_limit: {exec_cycle_limit:?}",
+            ),
+            Self::Snark {
+                session_id,
+                compression,
+            } => write!(f, "session_id: {session_id}, compression: {compression:?}",),
+        }
+    }
+}
+
 #[derive(sqlx::FromRow, Debug, PartialEq)]
 pub struct ExecStats {
     pub image_id: String,
@@ -94,7 +116,7 @@ pub struct ExecStats {
     pub total_cycles: i32,
 }
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, Clone)]
 pub struct WorkerJobEntry {
     pub id: BentoUuid,
     pub worker_id: WorkerId,
@@ -106,9 +128,18 @@ pub struct WorkerJobEntry {
 }
 
 impl WorkerJobEntry {
-    pub fn is_overdue(&self) -> bool {
-        self.expected_by
-            .map_or_else(|| false, |exp| exp <= Utc::now())
+    pub fn is_overdue(&self, timeout_multiplier: f64, now: DateTime<Utc>) -> bool {
+        match self.expected_by {
+            None => false,
+            Some(expected_by) => {
+                let estimated = expected_by - self.created_at;
+                let estimated_ms = estimated.num_milliseconds();
+                let scaled_ms = (estimated_ms as f64 * timeout_multiplier) as i64;
+                let scaled = chrono::Duration::milliseconds(scaled_ms);
+                let deadline = self.created_at + scaled;
+                now >= deadline
+            }
+        }
     }
 }
 
@@ -252,5 +283,71 @@ impl From<bonsai_sdk::responses::SessionStats> for SessionStats {
             total_cycles: v.total_cycles,
             cycles: v.cycles,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    #[test]
+    fn worker_job_not_overdue_before_scaled_deadline() {
+        let created_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let estimated = Duration::seconds(10);
+        let expected_by = created_at + estimated;
+
+        let job = WorkerJobEntry {
+            id: "job".to_string(),
+            worker_id: "worker".to_string(),
+            request_id: "req".to_string(),
+            state: BentoJobState::Running,
+            created_at,
+            expected_by: Some(expected_by),
+            last_updated: None,
+        };
+
+        // With multiplier 2.0, deadline is created_at + 20s.
+        let now = created_at + Duration::seconds(15);
+        assert!(!job.is_overdue(2.0, now));
+    }
+
+    #[test]
+    fn worker_job_overdue_after_scaled_deadline() {
+        let created_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let estimated = Duration::seconds(10);
+        let expected_by = created_at + estimated;
+
+        let job = WorkerJobEntry {
+            id: "job".to_string(),
+            worker_id: "worker".to_string(),
+            request_id: "req".to_string(),
+            state: BentoJobState::Running,
+            created_at,
+            expected_by: Some(expected_by),
+            last_updated: None,
+        };
+
+        // With multiplier 2.0, deadline is created_at + 20s.
+        let now = created_at + Duration::seconds(25);
+        assert!(job.is_overdue(2.0, now));
+    }
+
+    #[test]
+    fn worker_job_without_expected_by_is_never_overdue() {
+        let created_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+
+        let job = WorkerJobEntry {
+            id: "job".to_string(),
+            worker_id: "worker".to_string(),
+            request_id: "req".to_string(),
+            state: BentoJobState::Running,
+            created_at,
+            expected_by: None,
+            last_updated: None,
+        };
+
+        let now = created_at + Duration::seconds(1000);
+        assert!(!job.is_overdue(2.0, now));
     }
 }

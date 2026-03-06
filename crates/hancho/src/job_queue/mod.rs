@@ -4,14 +4,15 @@ use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
 pub(crate) use crate::job_queue::worker_updates::JobQueueMsg;
 use crate::job_queue::worker_updates::handle_worker_update;
+use crate::metrics::Metrics;
 use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
 use chrono::Utc;
-use sqlx::types::Json;
 use std::sync::Arc;
 use tokio::spawn;
 use tokio::sync::mpsc::{Receiver, Sender};
+use tracing::instrument;
 use uuid::Uuid;
 use workflow_common::CompressType;
 
@@ -27,7 +28,11 @@ impl JobQueue {
         Self { db, registry_tx }
     }
 
-    pub async fn create_stark_job(&self, reqs: &ProofReq, api_key: &str) -> Result<JobRequestId> {
+    pub async fn create_stark_request(
+        &self,
+        reqs: &ProofReq,
+        api_key: &str,
+    ) -> Result<JobRequestId> {
         let request_id = Uuid::new_v4().to_string();
         let request = JobRequest {
             id: request_id.to_string(),
@@ -40,7 +45,7 @@ impl JobQueue {
             params: JobParams::Stark {
                 image_id: reqs.img.clone(),
                 input_id: reqs.input.clone(),
-                assumptions: Json::default(),
+                assumptions: reqs.assumptions.clone().into(),
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
             },
@@ -63,12 +68,12 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!("Initiated stark job request {}", request_id);
+        tracing::info!("Initiated stark job request: {}", request.params,);
 
         Ok(request_id)
     }
 
-    pub async fn create_groth16_job(
+    pub async fn create_snark_request(
         &self,
         reqs: &SnarkReq,
         compression: CompressType,
@@ -103,16 +108,33 @@ impl JobQueue {
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!("Initiated groth16 job request {}", request_id);
+        tracing::info!(
+            "Initiated snark job request {request_id} ({})",
+            request.params
+        );
 
         Ok(request_id)
     }
 
+    #[instrument(skip(self), name = "")]
     pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
-        tracing::debug!("Getting job request status for {job_id}");
+        tracing::trace!("Getting job request status for {job_id}");
         let job = self.db.get_job_request(job_id).await?;
 
         Ok(job.status)
+    }
+
+    pub async fn sync_metrics(&self, metrics: &Metrics) {
+        match self.db.get_request_state_counts().await {
+            Ok(counts) => {
+                for (state, count) in counts {
+                    metrics.job_queue.set_request_state_count(&state, count);
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to sync request metrics: {e}");
+            }
+        }
     }
 
     pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
@@ -156,7 +178,7 @@ mod tests {
         let (queue_tx, _) = tokio::sync::mpsc::channel(100);
 
         let registry: Arc<WorkerRegistry<MockBentoClient>> = Arc::new(
-            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), queue_tx, None).await?,
+            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, queue_tx, None).await?,
         );
         let queue = JobQueue::new(db.clone(), registry_tx);
 
@@ -177,7 +199,7 @@ mod tests {
             exec_cycle_limit: None,
         };
 
-        let request_id = queue.create_stark_job(&reqs, "").await?;
+        let request_id = queue.create_stark_request(&reqs, "").await?;
 
         let _ = db.get_job_request(&request_id).await?;
 
@@ -198,7 +220,7 @@ mod tests {
         };
 
         let request_id = queue
-            .create_groth16_job(&reqs, CompressType::Groth16, "")
+            .create_snark_request(&reqs, CompressType::Groth16, "")
             .await?;
 
         let _ = db.get_job_request(&request_id).await?;

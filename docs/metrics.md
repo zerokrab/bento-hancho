@@ -1,6 +1,6 @@
 # Metrics
 
-Hancho exposes Prometheus-compatible metrics at `GET /metrics`. A health check is available at `GET /health` (returns `200 OK` when the process is running).
+Hancho exposes Prometheus-compatible metrics at `GET /metrics`. A health check is also available at `GET /health` (returns `200 OK` when the process is running).
 
 ## Available Metrics
 

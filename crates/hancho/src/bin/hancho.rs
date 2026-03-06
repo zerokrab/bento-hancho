@@ -12,11 +12,11 @@ use tracing_subscriber::EnvFilter;
 #[clap(author, version, about, long_about = None)]
 struct Args {
     /// SQLite db path
-    #[clap(long)]
+    #[clap(long = "db", default_value = "hancho.db")]
     db_path: String,
 
     /// Interval (secs) for polling workers for job status
-    #[clap(long = "poll-interval")]
+    #[clap(long = "poll-interval", default_value_t = 10)]
     bento_poll_interval: u64,
 
     /// Output logs in json format
@@ -26,6 +26,10 @@ struct Args {
     /// Multiplier applied to estimated job duration to set the timeout threshold
     #[clap(long = "timeout-multiplier", default_value_t = 2.0)]
     timeout_multiplier: f64,
+
+    /// Maximum number of attempts per request (including the first run)
+    #[clap(long = "max-retries", default_value_t = 3)]
+    max_retries: usize,
 
     #[clap(flatten)]
     api_args: api::ApiArgs,
@@ -72,7 +76,7 @@ async fn main() -> Result<()> {
         .await?,
     );
 
-    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
+    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, args.max_retries));
 
     job_queue.clone().start_monitor(queue_rx);
     worker_registry.clone().start_monitor(registry_rx);

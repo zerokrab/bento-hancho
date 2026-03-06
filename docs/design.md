@@ -404,29 +404,6 @@ Since all jobs are started via Hancho, jobs cannot be started during an outage. 
 
 MinIO is deployed alongside Hancho on a single machine. If MinIO is unavailable, all jobs fail. This is a known limitation with no HA support at this time.
 
-### Metrics & Observability
-
-Hancho provides centralized metrics collection across all Workers, enabling comprehensive system monitoring.
-
-- `worker_online_count` - number of workers currently marked `Online` in the database
-- `worker_offline_count` - number of workers currently marked `Offline` in the database
-- `worker_running_jobs_count{worker_id}` - total jobs in `Running` state per worker
-- `worker_completed_jobs_count{worker_id}` - total jobs in `Succeeded` state per worker
-- `worker_failed_jobs_count{worker_id}` - total jobs in `Failed` state per worker
-- `worker_expected_cycles_per_second{worker_id}` - configured proving capacity per worker
-- `worker_actual_cycles_per_second{worker_id}` - observed proving capacity per worker
-- `worker_external_request_total{worker_id,api_type,request_type,status}` - total number of external requests (TaskDB + Bento API) per worker, labeled by API type, logical request type, and status (`success` / `failure`). Each low-level attempt (including retries) increments this counter once.
-- `worker_external_request_duration_seconds{worker_id,api_type,request_type}` - histogram of external request latency in seconds for both TaskDB and Bento API calls, labeled by worker, API type, and logical request type.
-- `request_state_count{state}` - total proof requests by request state (`RUNNING`, `SUCCEEDED`, `FAILED`)
-- `http_requests_total{method,path,status}` - Hancho HTTP request volume by method, route, and status code
-- `http_request_duration` - Hancho HTTP request latency histogram
-
-**Derived Metrics:**
-- Aggregate proving capacity across all workers
-- Job success/failure rates per worker
-- Worker utilization percentages
-- Average job completion time
-
 ## Known Limitations
 
 - **S3 is single point of failure**: MinIO is deployed to a single machine alongside Hancho. If MinIO is unavailable, all jobs fail.

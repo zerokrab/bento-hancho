@@ -16,16 +16,23 @@ use tracing::instrument;
 use uuid::Uuid;
 use workflow_common::CompressType;
 
-const MAX_RETRIES: usize = 3;
-
 pub struct JobQueue {
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
+    max_retries: usize,
 }
 
 impl JobQueue {
-    pub fn new(db: Arc<HanchoSQLiteDB>, registry_tx: Sender<WorkerRegistryMsg>) -> Self {
-        Self { db, registry_tx }
+    pub fn new(
+        db: Arc<HanchoSQLiteDB>,
+        registry_tx: Sender<WorkerRegistryMsg>,
+        max_retries: usize,
+    ) -> Self {
+        Self {
+            db,
+            registry_tx,
+            max_retries,
+        }
     }
 
     pub async fn create_stark_request(
@@ -140,10 +147,11 @@ impl JobQueue {
     pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
         let db = self.db.clone();
         let registry_tx = self.registry_tx.clone();
+        let max_retries = self.max_retries;
 
         spawn(async move {
             while let Some(update) = queue_rx.recv().await {
-                handle_worker_update(&update, db.clone(), registry_tx.clone()).await;
+                handle_worker_update(&update, db.clone(), registry_tx.clone(), max_retries).await;
             }
         });
 
@@ -180,7 +188,7 @@ mod tests {
         let registry: Arc<WorkerRegistry<MockBentoClient>> = Arc::new(
             WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, queue_tx, None).await?,
         );
-        let queue = JobQueue::new(db.clone(), registry_tx);
+        let queue = JobQueue::new(db.clone(), registry_tx, 3);
 
         Ok((db, registry, queue, registry_rx))
     }

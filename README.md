@@ -60,12 +60,9 @@ S3_SECRET_KEY=<secret-key> \
 | `S3_REGION`     | `us-west-2`  | S3 region (any value when using MinIO)    |
 
 
-
-See [Metrics and dashboards](docs/metrics.md) for the full list of metrics and available Grafana dashboards.
-
 ## Further Reading
 
 - [Design document](docs/design.md) — Architecture planning document for Hancho
-- [Bento API reference](docs/bento-api.md) — Reference for the Bento REST API
+- [Bento API](docs/bento-api.md) — Reference for the Bento REST API
 - [Worker API](docs/worker-api.md) — Worker registration and management endpoints
 - [Metrics and dashboards](docs/metrics.md) — Prometheus metrics and Grafana dashboards

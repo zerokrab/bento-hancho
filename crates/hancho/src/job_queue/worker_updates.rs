@@ -41,13 +41,7 @@ pub async fn handle_worker_update(
             handle_worker_offline(worker_id, db.clone(), registry_tx.clone()).await;
         }
         JobQueueMsg::JobTimeout(request_id) => {
-            handle_job_timeout(
-                request_id,
-                db.clone(),
-                registry_tx.clone(),
-                max_retries,
-            )
-            .await;
+            handle_job_timeout(request_id, db.clone(), registry_tx.clone(), max_retries).await;
         }
     }
 }

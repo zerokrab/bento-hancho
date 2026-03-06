@@ -1,4 +1,4 @@
-# Worker API Documentation
+# Worker API
 
 ## Overview
 

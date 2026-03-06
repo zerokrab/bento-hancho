@@ -1,5 +1,4 @@
-# Bento API Documentation
-
+# Bento API
 > **Note:** This document aims to define the Bento API for reference, based on the implementation. It is not an official specification.
 >
 > Derived from: https://github.com/boundless-xyz/boundless/tree/70f1ef273eb44919b8d9be737a059baf3882100f/bento

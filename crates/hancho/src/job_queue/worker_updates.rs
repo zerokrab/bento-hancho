@@ -1,6 +1,5 @@
 use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, JobRequestId, JobStatus, WorkerId};
-use crate::job_queue::MAX_RETRIES;
 use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
@@ -22,19 +21,33 @@ pub async fn handle_worker_update(
     update: &JobQueueMsg,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
+    max_retries: usize,
 ) {
     match update {
         JobQueueMsg::JobSucceeded(request_id, status) => {
             handle_job_succeeded(request_id, status, db.clone()).await;
         }
         JobQueueMsg::JobFailed(request_id, status) => {
-            handle_job_failed(request_id, status, db.clone(), registry_tx.clone()).await;
+            handle_job_failed(
+                request_id,
+                status,
+                db.clone(),
+                registry_tx.clone(),
+                max_retries,
+            )
+            .await;
         }
         JobQueueMsg::WorkerOffline(worker_id) => {
             handle_worker_offline(worker_id, db.clone(), registry_tx.clone()).await;
         }
         JobQueueMsg::JobTimeout(request_id) => {
-            handle_job_timeout(request_id, db.clone(), registry_tx.clone()).await;
+            handle_job_timeout(
+                request_id,
+                db.clone(),
+                registry_tx.clone(),
+                max_retries,
+            )
+            .await;
         }
     }
 }
@@ -57,6 +70,7 @@ async fn handle_job_failed(
     status: &Option<JobStatus>,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
+    max_retries: usize,
 ) {
     tracing::debug!("Worker reported job failure");
 
@@ -64,7 +78,7 @@ async fn handle_job_failed(
 
     match jobs {
         Ok(jobs) => {
-            if jobs.len() >= MAX_RETRIES {
+            if jobs.len() >= max_retries {
                 tracing::warn!("Max retries reached for request");
 
                 match status {
@@ -135,12 +149,13 @@ async fn handle_job_timeout(
     request_id: &JobRequestId,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
+    max_retries: usize,
 ) {
     let jobs = db.get_worker_jobs_by_request_id(request_id).await;
 
     match jobs {
         Ok(jobs) => {
-            if jobs.len() >= MAX_RETRIES {
+            if jobs.len() >= max_retries {
                 tracing::error!("Max job retries reached for request");
 
                 db.update_job_request_state(request_id, BentoJobState::Failed)
@@ -155,7 +170,7 @@ async fn handle_job_timeout(
                         tracing::debug!(
                             "Reallocated request for retry {} of {}",
                             jobs.len(),
-                            MAX_RETRIES
+                            max_retries
                         );
                     }
                     Err(e) => {
@@ -198,6 +213,7 @@ mod tests {
             ),
             db.clone(),
             tx,
+            3,
         )
         .await;
 
@@ -234,6 +250,7 @@ mod tests {
             &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
+            3,
         )
         .await;
 
@@ -259,7 +276,8 @@ mod tests {
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
 
-        for i in 0..MAX_RETRIES {
+        const TEST_MAX_RETRIES: usize = 3;
+        for i in 0..TEST_MAX_RETRIES {
             init_worker_job(
                 &worker_id,
                 &request.id,
@@ -283,6 +301,7 @@ mod tests {
             &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
+            TEST_MAX_RETRIES,
         )
         .await;
 
@@ -312,6 +331,7 @@ mod tests {
             &JobQueueMsg::WorkerOffline(worker1_id.clone()),
             db.clone(),
             tx,
+            3,
         )
         .await;
 
@@ -347,7 +367,13 @@ mod tests {
 
         init_worker_job(&worker_id, &request.id, &mock_uuid!(1), db.clone(), None).await?;
 
-        handle_worker_update(&JobQueueMsg::JobTimeout(request.id.clone()), db.clone(), tx).await;
+        handle_worker_update(
+            &JobQueueMsg::JobTimeout(request.id.clone()),
+            db.clone(),
+            tx,
+            3,
+        )
+        .await;
 
         let msg = wait_for_channel(&mut rx).await?;
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
@@ -369,7 +395,8 @@ mod tests {
 
         let request = init_job_request("request1", db.clone()).await?;
 
-        for i in 0..MAX_RETRIES {
+        const TEST_MAX_RETRIES: usize = 3;
+        for i in 0..TEST_MAX_RETRIES {
             init_worker_job(
                 &worker_id,
                 &request.id,
@@ -380,7 +407,13 @@ mod tests {
             .await?;
         }
 
-        handle_worker_update(&JobQueueMsg::JobTimeout(request.id.clone()), db.clone(), tx).await;
+        handle_worker_update(
+            &JobQueueMsg::JobTimeout(request.id.clone()),
+            db.clone(),
+            tx,
+            TEST_MAX_RETRIES,
+        )
+        .await;
 
         assert!(rx.is_empty());
 

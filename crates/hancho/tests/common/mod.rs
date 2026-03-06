@@ -42,7 +42,7 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
 
     let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, 2.0, queue_tx, None).await?);
 
-    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx));
+    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, 3));
 
     job_queue.clone().start_monitor(queue_rx);
     worker_registry.clone().start_monitor(registry_rx);

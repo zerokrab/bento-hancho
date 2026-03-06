@@ -262,9 +262,9 @@ async fn prove_stark(
 const STARK_STATUS_PATH: &str = "/sessions/status/:job_id";
 async fn stark_status(
     State(state): State<Arc<AppState>>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
     Path(job_id): Path<Uuid>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
 ) -> Result<Json<SessionStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
@@ -425,9 +425,9 @@ async fn prove_blake3_groth16(
 const BLAKE3_GROTH16_STATUS_PATH: &str = "/shrink_bitvm2/status/:job_id";
 async fn blake3_groth16_status(
     State(state): State<Arc<AppState>>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
 
@@ -456,9 +456,9 @@ async fn blake3_groth16_status(
 const SNARK_STATUS_PATH: &str = "/snark/status/:job_id";
 async fn groth16_status(
     State(state): State<Arc<AppState>>,
-    ExtractApiKey(api_key): ExtractApiKey,
+    ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
-    Host(hostname): Host,
+    Host(_hostname): Host,
 ) -> Result<Json<SnarkStatusRes>, AppError> {
     let job_id = job_id.to_string();
 

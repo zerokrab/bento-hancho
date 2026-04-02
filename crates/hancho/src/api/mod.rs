@@ -52,7 +52,7 @@ pub struct ApiArgs {
     ///
     /// Example: `--s3-external-url https://s3.example.com`
     #[clap(long, env = "S3_EXTERNAL_URL")]
-    pub s3_external_url: Option<String>,
+    s3_external_url: Option<String>,
 }
 
 pub struct AppState {
@@ -61,7 +61,7 @@ pub struct AppState {
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
     /// Optional base URL to rewrite S3 URLs in outbound responses.
-    pub s3_external_url: Option<String>,
+    s3_external_url: Option<String>,
 }
 
 impl AppState {

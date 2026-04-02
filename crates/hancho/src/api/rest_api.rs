@@ -30,9 +30,7 @@ fn rewrite_s3_url(url: Option<String>, external_base: Option<&str>) -> Option<St
     let mut base_parsed = match url::Url::parse(base) {
         Ok(u) => u,
         Err(e) => {
-            tracing::warn!(
-                "Invalid --s3-external-url value '{base}', returning original URL: {e}"
-            );
+            tracing::warn!("Invalid --s3-external-url value '{base}', returning original URL: {e}");
             return Some(url);
         }
     };
@@ -322,8 +320,7 @@ async fn stark_status(
         stats,
     } = status
     {
-        let receipt_url =
-            rewrite_s3_url(receipt_url, state.s3_external_url.as_deref());
+        let receipt_url = rewrite_s3_url(receipt_url, state.s3_external_url.as_deref());
         Ok(Json(SessionStatusRes {
             status: status.to_string(),
             receipt_url,

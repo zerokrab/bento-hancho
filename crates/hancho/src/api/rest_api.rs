@@ -1,6 +1,49 @@
 pub use crate::api::AppState;
 use crate::api::errors::AppError;
 use crate::db::types::JobStatus;
+
+/// Rewrite the scheme+host of `url` to use `external_base`, preserving the path and query.
+///
+/// If `external_url` is `None`, returns the URL unchanged.
+/// If parsing fails for any reason, returns the original URL unchanged and logs a warning.
+///
+/// # Example
+/// ```
+/// // internal:  "http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode"
+/// // base:      "https://s3.example.com"
+/// // result:    "https://s3.example.com/receipts/stark/receipt/abc.bincode"
+/// ```
+fn rewrite_s3_url(url: Option<String>, external_base: Option<&str>) -> Option<String> {
+    let url = url?;
+    let Some(base) = external_base else {
+        return Some(url);
+    };
+
+    // Parse both URLs; fall back to original on any error.
+    let parsed = match url::Url::parse(&url) {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::warn!("Failed to parse S3 URL for rewriting (returning original): {e}");
+            return Some(url);
+        }
+    };
+    let mut base_parsed = match url::Url::parse(base) {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::warn!(
+                "Invalid --s3-external-url value '{base}', returning original URL: {e}"
+            );
+            return Some(url);
+        }
+    };
+
+    // Preserve path, query, and fragment from the original URL.
+    base_parsed.set_path(parsed.path());
+    base_parsed.set_query(parsed.query());
+    base_parsed.set_fragment(parsed.fragment());
+
+    Some(base_parsed.to_string())
+}
 use crate::worker_registry::WorkerRegistryErr;
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -274,16 +317,18 @@ async fn stark_status(
         status,
         receipt_url,
         error_msg,
-        state,
+        state: job_state,
         elapsed_time,
         stats,
     } = status
     {
+        let receipt_url =
+            rewrite_s3_url(receipt_url, state.s3_external_url.as_deref());
         Ok(Json(SessionStatusRes {
             status: status.to_string(),
             receipt_url,
             error_msg,
-            state,
+            state: job_state,
             elapsed_time,
             stats: stats.map(|s| bonsai_sdk::responses::SessionStats {
                 segments: s.segments,
@@ -443,6 +488,7 @@ async fn blake3_groth16_status(
         error_msg,
     } = status
     {
+        let output = rewrite_s3_url(output, state.s3_external_url.as_deref());
         Ok(Json(SnarkStatusRes {
             status: status.to_string(),
             output,
@@ -474,6 +520,7 @@ async fn groth16_status(
         error_msg,
     } = status
     {
+        let output = rewrite_s3_url(output, state.s3_external_url.as_deref());
         Ok(Json(SnarkStatusRes {
             status: status.to_string(),
             output,

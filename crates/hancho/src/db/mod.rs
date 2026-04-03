@@ -441,10 +441,11 @@ mod tests {
     use crate::test_helpers::{init_job_request, init_logger, init_worker_db, init_worker_job};
     use crate::worker::WorkerState;
     use anyhow::Result;
-    use chrono::Utc;
+    use chrono::{Duration, Utc};
     use sqlx::SqlitePool;
     use std::str::FromStr;
     use std::sync::Arc;
+    use workflow_common::CompressType;
 
     fn create_job_request(id: &str) -> JobRequest {
         JobRequest {
@@ -699,6 +700,175 @@ mod tests {
 
         db.insert_exec_stats(&stats).await?;
 
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_and_get_snark_job_request(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let (_, _) = init_worker_db(1, &db).await?;
+
+        let job = JobRequest {
+            id: "snark_job1".to_string(),
+            user_id: "".to_string(),
+            state: BentoJobState::Running,
+            created_at: Utc::now(),
+            last_updated: None,
+            retries: 0,
+            proof_type: ProofType::Snark,
+            params: JobParams::Snark {
+                session_id: "test-session".to_string(),
+                compression: CompressType::Groth16,
+            },
+            status: JobStatus::Snark {
+                status: BentoJobState::Running,
+                output: None,
+                error_msg: None,
+            },
+        };
+
+        db.insert_job_request(&job).await?;
+
+        let res = db.get_job_request(&job.id).await?;
+        assert_eq!(res.proof_type, ProofType::Snark);
+        assert_eq!(res.params, job.params);
+        assert_eq!(res.status, job.status);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn worker_job_expected_by_persists_and_is_overdue(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let (worker_id, _) = init_worker_db(1, &db).await?;
+
+        let request = create_job_request("job_expected_by");
+        db.insert_job_request(&request).await?;
+
+        let past = Utc::now() - Duration::hours(1);
+        let job_id = BentoUuid::from_str("00000000-0000-0000-0000-0000000000ab")?;
+
+        db.insert_worker_job(&worker_id, &job_id, &request.id, Some(past))
+            .await?;
+
+        let worker_job = db.get_worker_job(&job_id).await?;
+        assert!(worker_job.expected_by.is_some());
+        assert!(worker_job.is_overdue(1.0, Utc::now()));
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod not_found_tests {
+    use crate::db::HanchoSQLiteDB;
+    use crate::db::errors::HanchoDbErr;
+    use crate::db::types::{BentoJobState, BentoUuid, JobStatus};
+    use crate::worker::WorkerState;
+    use anyhow::Result;
+    use sqlx::SqlitePool;
+
+    #[sqlx::test]
+    async fn get_worker_state_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "nonexistent".to_string();
+        let err = db.get_worker_state(&id).await.unwrap_err();
+        assert!(matches!(err, HanchoDbErr::WorkerNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn update_worker_state_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "ghost".to_string();
+        let err = db
+            .update_worker_state(&id, WorkerState::Offline)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HanchoDbErr::WorkerNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_worker_config_not_found(pool: SqlitePool) -> Result<()> {
+        // Inconsistent with other "not found" paths: this returns `SqlErr(RowNotFound)` instead of `WorkerNotFound`.
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "no_such".to_string();
+        let err = db.get_worker_config(&id).await.unwrap_err();
+        assert!(matches!(err, HanchoDbErr::SqlErr(sqlx::Error::RowNotFound)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn remove_worker_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "phantom".to_string();
+        let err = db.remove_worker(&id).await.unwrap_err();
+        assert!(matches!(err, HanchoDbErr::WorkerNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_job_request_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "missing_id".to_string();
+        let err = db.get_job_request(&id).await.unwrap_err();
+        assert!(matches!(err, HanchoDbErr::JobRequestNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn update_job_request_state_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "ghost_id".to_string();
+        let err = db
+            .update_job_request_state(&id, BentoJobState::Succeeded)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HanchoDbErr::JobRequestNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn update_job_request_state_and_status_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let id = "ghost_id".to_string();
+        let status = JobStatus::Stark {
+            status: BentoJobState::Running,
+            receipt_url: None,
+            error_msg: None,
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        };
+        let err = db
+            .update_job_request_state_and_status(&id, &status)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HanchoDbErr::JobRequestNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_worker_job_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let missing = BentoUuid::from("00000000-0000-0000-0000-00000000dead");
+        let err = db.get_worker_job(&missing).await.unwrap_err();
+        assert!(matches!(err, HanchoDbErr::WorkerJobNotFound(_)));
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn update_worker_job_state_not_found(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+        let missing = BentoUuid::from("00000000-0000-0000-0000-00000000dead");
+        let err = db
+            .update_worker_job_state(&missing, BentoJobState::Failed)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, HanchoDbErr::WorkerJobNotFound(_)));
         Ok(())
     }
 }

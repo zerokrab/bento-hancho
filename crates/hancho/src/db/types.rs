@@ -351,3 +351,44 @@ mod tests {
         assert!(!job.is_overdue(2.0, now));
     }
 }
+
+#[cfg(test)]
+mod string_repr_tests {
+    use super::*;
+
+    #[test]
+    fn proof_type_display_strings() {
+        assert_eq!(ProofType::Stark.to_string(), "Stark");
+        assert_eq!(ProofType::Snark.to_string(), "Snark");
+    }
+
+    #[test]
+    fn bento_job_state_display_and_parse() {
+        assert_eq!(BentoJobState::Running.to_string(), "RUNNING");
+        assert_eq!(BentoJobState::Succeeded.to_string(), "SUCCEEDED");
+        assert_eq!(BentoJobState::Failed.to_string(), "FAILED");
+
+        assert_eq!(
+            "RUNNING".parse::<BentoJobState>(),
+            Ok(BentoJobState::Running)
+        );
+        assert_eq!(
+            "SUCCEEDED".parse::<BentoJobState>(),
+            Ok(BentoJobState::Succeeded)
+        );
+        assert_eq!("FAILED".parse::<BentoJobState>(), Ok(BentoJobState::Failed));
+
+        assert_eq!(
+            BentoJobState::from("RUNNING".to_string()),
+            BentoJobState::Running
+        );
+        assert_eq!(
+            BentoJobState::from("SUCCEEDED".to_string()),
+            BentoJobState::Succeeded
+        );
+        assert_eq!(
+            BentoJobState::from("FAILED".to_string()),
+            BentoJobState::Failed
+        );
+    }
+}

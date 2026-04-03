@@ -15,7 +15,6 @@ use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 use workflow_common::s3::S3Client;
 
-pub mod client;
 mod errors;
 mod rest_api;
 pub mod worker_api;

@@ -45,6 +45,11 @@ pub struct ApiArgs {
     /// S3 region, can be anything if using minio
     #[clap(env, default_value = "us-west-2")]
     s3_region: String,
+
+    /// Rewrite S3 URLs in responses to use this base URL.
+    /// Useful when the internal S3 address is not reachable by external clients.
+    #[clap(long, env = "S3_EXTERNAL_URL")]
+    s3_external_url: Option<String>,
 }
 
 pub struct AppState {
@@ -52,6 +57,7 @@ pub struct AppState {
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
+    s3_external_url: Option<url::Url>,
 }
 
 impl AppState {
@@ -77,11 +83,18 @@ impl AppState {
             .await
             .context("S3 connection failed")?;
 
+        let s3_external_url = args
+            .s3_external_url
+            .as_deref()
+            .map(|s| url::Url::parse(s).context("Invalid --s3-external-url value"))
+            .transpose()?;
+
         Ok(Arc::new(Self {
             s3_client,
             job_queue,
             worker_registry,
             metrics,
+            s3_external_url,
         }))
     }
 }

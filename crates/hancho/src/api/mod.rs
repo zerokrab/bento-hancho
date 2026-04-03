@@ -1,9 +1,10 @@
+use crate::api::errors::AppError;
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
-use crate::worker::api::BentoClient;
+use crate::worker::api::{BentoAPI, BentoClient};
 use crate::worker_registry::WorkerRegistry;
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use axum::{
     extract::{MatchedPath, Request, State},
     middleware,
@@ -51,15 +52,15 @@ pub struct ApiArgs {
     s3_external_url: Option<String>,
 }
 
-pub struct AppState {
-    s3_client: S3Client,
+pub struct AppState<B: BentoAPI = BentoClient> {
+    s3_client: Option<S3Client>,
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<BentoClient>>,
+    worker_registry: Arc<WorkerRegistry<B>>,
     metrics: Arc<Metrics>,
     s3_external_url: Option<url::Url>,
 }
 
-impl AppState {
+impl AppState<BentoClient> {
     pub async fn new(
         args: &ApiArgs,
         job_queue: Arc<JobQueue>,
@@ -89,7 +90,7 @@ impl AppState {
             .transpose()?;
 
         Ok(Arc::new(Self {
-            s3_client,
+            s3_client: Some(s3_client),
             job_queue,
             worker_registry,
             metrics,
@@ -98,13 +99,41 @@ impl AppState {
     }
 }
 
+impl<B: BentoAPI> AppState<B> {
+    pub fn require_s3(&self) -> Result<&S3Client, AppError> {
+        self.s3_client
+            .as_ref()
+            .ok_or_else(|| AppError::InternalErr(anyhow!("S3 client is not configured")))
+    }
+}
+
+#[cfg(test)]
+impl<B: BentoAPI> AppState<B> {
+    pub(crate) fn new_for_test(
+        job_queue: Arc<JobQueue>,
+        worker_registry: Arc<WorkerRegistry<B>>,
+        metrics: Arc<Metrics>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            s3_client: None,
+            job_queue,
+            worker_registry,
+            metrics,
+            s3_external_url: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod handler_tests;
+
 pub async fn run(
     args: &ApiArgs,
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
-    let app_state = AppState::new(args, job_queue, worker_registry, metrics)
+    let app_state = AppState::<BentoClient>::new(args, job_queue, worker_registry, metrics)
         .await
         .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)
@@ -131,9 +160,9 @@ pub async fn run(
     Ok(())
 }
 
-pub async fn capture_http_request_metrics(
+pub async fn capture_http_request_metrics<B: BentoAPI>(
     matched_path: Option<MatchedPath>,
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState<B>>>,
     req: Request,
     next: Next,
 ) -> Response {

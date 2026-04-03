@@ -2,6 +2,7 @@ use crate::api::errors::AppError;
 use crate::api::rest_api::AppState;
 use crate::db::types::WorkerId;
 use crate::worker::WorkerConfig;
+use crate::worker::api::BentoAPI;
 use crate::worker_registry::{WorkerInfo, WorkerRegistryErr};
 use anyhow::{Result, anyhow};
 use axum::extract::{Path, State};
@@ -9,8 +10,8 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use std::sync::Arc;
 
-async fn register_worker(
-    State(state): State<Arc<AppState>>,
+async fn register_worker<B: BentoAPI>(
+    State(state): State<Arc<AppState<B>>>,
     Path(worker_id): Path<WorkerId>,
     Json(worker_config): Json<WorkerConfig>,
 ) -> Result<(), AppError> {
@@ -25,8 +26,8 @@ async fn register_worker(
     }
 }
 
-async fn deregister_worker(
-    State(state): State<Arc<AppState>>,
+async fn deregister_worker<B: BentoAPI>(
+    State(state): State<Arc<AppState<B>>>,
     Path(worker_id): Path<WorkerId>,
 ) -> Result<(), AppError> {
     let res = state.worker_registry.deregister_worker(&worker_id).await;
@@ -37,8 +38,8 @@ async fn deregister_worker(
     }
 }
 
-async fn list_workers(
-    State(state): State<Arc<AppState>>,
+async fn list_workers<B: BentoAPI>(
+    State(state): State<Arc<AppState<B>>>,
 ) -> Result<Json<Vec<WorkerInfo>>, AppError> {
     match state.worker_registry.get_workers_info().await {
         Ok(infos) => Ok(Json(infos)),
@@ -46,8 +47,8 @@ async fn list_workers(
     }
 }
 
-async fn get_worker(
-    State(state): State<Arc<AppState>>,
+async fn get_worker<B: BentoAPI>(
+    State(state): State<Arc<AppState<B>>>,
     Path(worker_id): Path<WorkerId>,
 ) -> Result<Json<WorkerInfo>, AppError> {
     match state.worker_registry.get_worker_info(&worker_id).await {
@@ -59,7 +60,7 @@ async fn get_worker(
     }
 }
 
-pub fn router(state: Arc<AppState>) -> Router {
+pub fn router<B: BentoAPI>(state: Arc<AppState<B>>) -> Router {
     Router::new()
         .route("/workers", get(list_workers))
         .route(

@@ -25,25 +25,14 @@ use workflow_common::s3::{
     PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
 };
 
-/// Rewrite the scheme+host of `url` to use `external_base`, preserving the path, query, and fragment.
-///
-/// If `url` is `None`, returns `None`.
-/// If `external_base` is `None`, returns the URL unchanged.
-/// If parsing the input URL fails for any reason, returns the original URL unchanged and logs a warning.
-///
-/// # Example
-/// ```
-/// // internal:  "http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode"
-/// // base:      "https://s3.example.com"
-/// // result:    "https://s3.example.com/receipts/stark/receipt/abc.bincode"
-/// ```
+/// Rewrites the scheme+host of `url` to `external_base`, preserving path/query/fragment.
+/// Returns the original URL unchanged if `external_base` is `None` or parsing fails.
 fn rewrite_s3_url(url: Option<String>, external_base: Option<&url::Url>) -> Option<String> {
     let url = url?;
     let Some(base) = external_base else {
         return Some(url);
     };
 
-    // Parse the input URL; fall back to original on any error.
     let parsed = match url::Url::parse(&url) {
         Ok(u) => u,
         Err(e) => {
@@ -52,7 +41,6 @@ fn rewrite_s3_url(url: Option<String>, external_base: Option<&url::Url>) -> Opti
         }
     };
 
-    // Clone the pre-parsed base and preserve path, query, and fragment from the original URL.
     let mut rewritten = base.clone();
     rewritten.set_path(parsed.path());
     rewritten.set_query(parsed.query());

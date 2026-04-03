@@ -46,11 +46,8 @@ pub struct ApiArgs {
     #[clap(env, default_value = "us-west-2")]
     s3_region: String,
 
-    /// If set, rewrites S3 URLs in responses to use this base URL instead of the
-    /// internal S3 address. Useful when Hancho and MinIO share a host and the
-    /// internal S3 address is not reachable by external clients (e.g. the Broker).
-    ///
-    /// Example: `--s3-external-url https://s3.example.com`
+    /// Rewrite S3 URLs in responses to use this base URL.
+    /// Useful when the internal S3 address is not reachable by external clients.
     #[clap(long, env = "S3_EXTERNAL_URL")]
     s3_external_url: Option<String>,
 }
@@ -60,7 +57,6 @@ pub struct AppState {
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
-    /// Optional base URL to rewrite S3 URLs in outbound responses.
     s3_external_url: Option<url::Url>,
 }
 

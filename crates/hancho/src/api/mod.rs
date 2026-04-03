@@ -61,7 +61,7 @@ pub struct AppState {
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
     /// Optional base URL to rewrite S3 URLs in outbound responses.
-    s3_external_url: Option<String>,
+    s3_external_url: Option<url::Url>,
 }
 
 impl AppState {
@@ -87,12 +87,18 @@ impl AppState {
             .await
             .context("S3 connection failed")?;
 
+        let s3_external_url = args
+            .s3_external_url
+            .as_deref()
+            .map(|s| url::Url::parse(s).context("Invalid --s3-external-url value"))
+            .transpose()?;
+
         Ok(Arc::new(Self {
             s3_client,
             job_queue,
             worker_registry,
             metrics,
-            s3_external_url: args.s3_external_url.clone(),
+            s3_external_url,
         }))
     }
 }

@@ -1,47 +1,6 @@
 pub use crate::api::AppState;
 use crate::api::errors::AppError;
 use crate::db::types::JobStatus;
-
-/// Rewrite the scheme+host of `url` to use `external_base`, preserving the path and query.
-///
-/// If `external_url` is `None`, returns the URL unchanged.
-/// If parsing fails for any reason, returns the original URL unchanged and logs a warning.
-///
-/// # Example
-/// ```
-/// // internal:  "http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode"
-/// // base:      "https://s3.example.com"
-/// // result:    "https://s3.example.com/receipts/stark/receipt/abc.bincode"
-/// ```
-fn rewrite_s3_url(url: Option<String>, external_base: Option<&str>) -> Option<String> {
-    let url = url?;
-    let Some(base) = external_base else {
-        return Some(url);
-    };
-
-    // Parse both URLs; fall back to original on any error.
-    let parsed = match url::Url::parse(&url) {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::warn!("Failed to parse S3 URL for rewriting (returning original): {e}");
-            return Some(url);
-        }
-    };
-    let mut base_parsed = match url::Url::parse(base) {
-        Ok(u) => u,
-        Err(e) => {
-            tracing::warn!("Invalid --s3-external-url value '{base}', returning original URL: {e}");
-            return Some(url);
-        }
-    };
-
-    // Preserve path, query, and fragment from the original URL.
-    base_parsed.set_path(parsed.path());
-    base_parsed.set_query(parsed.query());
-    base_parsed.set_fragment(parsed.fragment());
-
-    Some(base_parsed.to_string())
-}
 use crate::worker_registry::WorkerRegistryErr;
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -65,6 +24,42 @@ use workflow_common::s3::{
     BLAKE3_GROTH16_BUCKET_DIR, ELF_BUCKET_DIR, GROTH16_BUCKET_DIR, INPUT_BUCKET_DIR,
     PREFLIGHT_JOURNALS_BUCKET_DIR, RECEIPT_BUCKET_DIR, STARK_BUCKET_DIR, WORK_RECEIPTS_BUCKET_DIR,
 };
+
+/// Rewrite the scheme+host of `url` to use `external_base`, preserving the path, query, and fragment.
+///
+/// If `url` is `None`, returns `None`.
+/// If `external_base` is `None`, returns the URL unchanged.
+/// If parsing the input URL fails for any reason, returns the original URL unchanged and logs a warning.
+///
+/// # Example
+/// ```
+/// // internal:  "http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode"
+/// // base:      "https://s3.example.com"
+/// // result:    "https://s3.example.com/receipts/stark/receipt/abc.bincode"
+/// ```
+fn rewrite_s3_url(url: Option<String>, external_base: Option<&url::Url>) -> Option<String> {
+    let url = url?;
+    let Some(base) = external_base else {
+        return Some(url);
+    };
+
+    // Parse the input URL; fall back to original on any error.
+    let parsed = match url::Url::parse(&url) {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::warn!("Failed to parse S3 URL for rewriting (returning original): {e}");
+            return Some(url);
+        }
+    };
+
+    // Clone the pre-parsed base and preserve path, query, and fragment from the original URL.
+    let mut rewritten = base.clone();
+    rewritten.set_path(parsed.path());
+    rewritten.set_query(parsed.query());
+    rewritten.set_fragment(parsed.fragment());
+
+    Some(rewritten.to_string())
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct WorkReceiptInfo {
@@ -320,7 +315,7 @@ async fn stark_status(
         stats,
     } = status
     {
-        let receipt_url = rewrite_s3_url(receipt_url, state.s3_external_url.as_deref());
+        let receipt_url = rewrite_s3_url(receipt_url, state.s3_external_url.as_ref());
         Ok(Json(SessionStatusRes {
             status: status.to_string(),
             receipt_url,
@@ -485,7 +480,7 @@ async fn blake3_groth16_status(
         error_msg,
     } = status
     {
-        let output = rewrite_s3_url(output, state.s3_external_url.as_deref());
+        let output = rewrite_s3_url(output, state.s3_external_url.as_ref());
         Ok(Json(SnarkStatusRes {
             status: status.to_string(),
             output,
@@ -517,7 +512,7 @@ async fn groth16_status(
         error_msg,
     } = status
     {
-        let output = rewrite_s3_url(output, state.s3_external_url.as_deref());
+        let output = rewrite_s3_url(output, state.s3_external_url.as_ref());
         Ok(Json(SnarkStatusRes {
             status: status.to_string(),
             output,
@@ -760,4 +755,57 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(LIST_WORK_RECEIPTS_PATH, get(list_work_receipts))
         .route(GET_METRICS_PATH, get(get_metrics))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite_s3_url;
+
+    fn base_url(s: &str) -> url::Url {
+        url::Url::parse(s).expect("test base URL must be valid")
+    }
+
+    #[test]
+    fn happy_path_rewrites_scheme_host_preserves_path_and_query() {
+        let internal = Some("http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode?foo=bar".to_string());
+        let base = base_url("https://s3.example.com");
+        let result = rewrite_s3_url(internal, Some(&base));
+        assert_eq!(
+            result,
+            Some("https://s3.example.com/receipts/stark/receipt/abc.bincode?foo=bar".to_string())
+        );
+    }
+
+    #[test]
+    fn url_none_returns_none() {
+        let base = base_url("https://s3.example.com");
+        let result = rewrite_s3_url(None, Some(&base));
+        assert_eq!(result, None);
+    }
+
+    #[test]
+    fn external_base_none_returns_original_url_unchanged() {
+        let original = Some("http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode".to_string());
+        let result = rewrite_s3_url(original.clone(), None);
+        assert_eq!(result, original);
+    }
+
+    #[test]
+    fn malformed_input_url_returns_original_unchanged() {
+        let malformed = Some("not a url at all :::".to_string());
+        let base = base_url("https://s3.example.com");
+        let result = rewrite_s3_url(malformed.clone(), Some(&base));
+        assert_eq!(result, malformed);
+    }
+
+    #[test]
+    fn fragment_is_preserved() {
+        let internal = Some("http://10.0.0.5:9000/path/to/file#section1".to_string());
+        let base = base_url("https://s3.example.com");
+        let result = rewrite_s3_url(internal, Some(&base));
+        assert_eq!(
+            result,
+            Some("https://s3.example.com/path/to/file#section1".to_string())
+        );
+    }
 }

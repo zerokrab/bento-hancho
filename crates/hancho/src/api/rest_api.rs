@@ -767,7 +767,8 @@ mod tests {
 
     #[test]
     fn happy_path_rewrites_scheme_host_preserves_path_and_query() {
-        let internal = Some("http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode?foo=bar".to_string());
+        let internal =
+            Some("http://10.0.0.5:9000/receipts/stark/receipt/abc.bincode?foo=bar".to_string());
         let base = base_url("https://s3.example.com");
         let result = rewrite_s3_url(internal, Some(&base));
         assert_eq!(

@@ -7,6 +7,7 @@ use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::test_helpers::init_worker_registry;
+use hancho::worker::WorkerState;
 use hancho::worker::errors::WorkerErr;
 use std::array;
 
@@ -201,7 +202,7 @@ async fn test_max_retries_fail_permanently() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_retry_on_bento_connection_fail() -> Result<()> {
+async fn test_worker_offline_jobs_requeued_and_db_verified() -> Result<()> {
     let ctx = setup_test().await?;
 
     let (worker1_id, _) = init_worker_registry(1, &ctx.worker_registry).await?;
@@ -276,21 +277,34 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
     let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
     wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
-    tracing::info!("Request finalized");
-
-    let status = ctx.job_queue.get_request_status(&request_id).await?;
 
     assert_eq!(
-        status,
-        JobStatus::Stark {
-            status: BentoJobState::Succeeded,
-            receipt_url: Some("http://receipt".to_string()),
-            error_msg: None,
-            state: None,
-            elapsed_time: Some(100.0),
-            stats: None,
-        }
+        ctx.db.get_worker_state(&worker1_id).await?,
+        WorkerState::Offline
     );
+    assert!(
+        ctx.db
+            .get_running_worker_jobs(&worker1_id)
+            .await?
+            .is_empty()
+    );
+
+    let jobs = ctx.db.get_worker_jobs_by_request_id(&request_id).await?;
+    assert_eq!(jobs.len(), 2);
+
+    let w1 = jobs
+        .iter()
+        .find(|j| j.worker_id == worker1_id)
+        .expect("worker1 job entry");
+    let w2 = jobs
+        .iter()
+        .find(|j| j.worker_id == worker2_id)
+        .expect("worker2 job entry");
+    assert_eq!(w1.state, BentoJobState::Failed);
+    assert_eq!(w2.state, BentoJobState::Succeeded);
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+    assert_eq!(status.status(), BentoJobState::Succeeded);
 
     Ok(())
 }

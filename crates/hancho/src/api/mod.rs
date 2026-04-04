@@ -15,7 +15,7 @@ use tower_http::trace::TraceLayer;
 use workflow_common::s3::S3Client;
 
 mod errors;
-mod rest_api;
+pub mod rest_api;
 pub mod worker_api;
 
 #[derive(Args, Debug)]
@@ -94,6 +94,41 @@ impl AppState {
             metrics,
             s3_external_url,
         }))
+    }
+
+    pub fn job_queue(&self) -> &Arc<JobQueue> {
+        &self.job_queue
+    }
+
+    pub fn worker_registry(&self) -> &Arc<WorkerRegistry> {
+        &self.worker_registry
+    }
+
+    /// Builds an [`AppState`] for integration tests with a dummy S3 client (no real bucket check).
+    /// Callers must not hit handlers that use S3.
+    #[doc(hidden)]
+    pub async fn new_for_test_async(
+        job_queue: Arc<JobQueue>,
+        worker_registry: Arc<WorkerRegistry>,
+        metrics: Arc<Metrics>,
+    ) -> Arc<Self> {
+        let s3_client = S3Client::from_minio(
+            "http://127.0.0.1:59999",
+            "test-bucket",
+            "test-key",
+            "test-secret",
+            "us-east-1",
+        )
+        .await
+        .expect("Failed to create dummy S3Client for tests");
+
+        Arc::new(Self {
+            s3_client,
+            job_queue,
+            worker_registry,
+            metrics,
+            s3_external_url: None,
+        })
     }
 }
 

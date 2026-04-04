@@ -1,5 +1,6 @@
-use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType};
+use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType, WorkerId};
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
+use crate::worker::WorkerConfig;
 use crate::worker::errors::WorkerErr;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -8,6 +9,7 @@ use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes
 use reqwest::StatusCode;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use std::any::Any;
 use std::future::Future;
 use std::sync::Arc;
 use taskdb::{JobState, SqlxError};
@@ -19,6 +21,8 @@ const MAX_REQUEST_RETRIES: usize = 5;
 
 #[async_trait]
 pub trait BentoAPI: Send + Sync + 'static {
+    fn as_any(&self) -> &dyn Any;
+
     async fn new(
         worker_id: &str,
         taskdb_url: &str,
@@ -49,6 +53,34 @@ pub trait BentoAPI: Send + Sync + 'static {
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr>;
     async fn get_taskdb_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
     async fn ping(&self) -> Result<(), WorkerErr>;
+}
+
+/// Builds [`Arc<dyn BentoAPI>`] for a worker (production [`BentoClient`] or test mocks).
+#[async_trait]
+pub trait BentoApiFactory: Send + Sync {
+    async fn create_client(
+        &self,
+        worker_id: &WorkerId,
+        cfg: &WorkerConfig,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Arc<dyn BentoAPI>, WorkerErr>;
+}
+
+/// Production factory using [`BentoClient`].
+pub struct ProductionBentoApiFactory;
+
+#[async_trait]
+impl BentoApiFactory for ProductionBentoApiFactory {
+    async fn create_client(
+        &self,
+        worker_id: &WorkerId,
+        cfg: &WorkerConfig,
+        metrics: Option<Arc<WorkerMetrics>>,
+    ) -> Result<Arc<dyn BentoAPI>, WorkerErr> {
+        Ok(Arc::new(
+            BentoClient::new(worker_id, &cfg.taskdb_url, &cfg.api_url, metrics).await?,
+        ))
+    }
 }
 
 #[derive(Clone)]
@@ -183,6 +215,10 @@ impl BentoClient {
 
 #[async_trait]
 impl BentoAPI for BentoClient {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
     async fn new(
         worker_id: &str,
         taskdb_url: &str,

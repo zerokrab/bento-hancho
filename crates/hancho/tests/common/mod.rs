@@ -1,7 +1,7 @@
 use hancho::db::HanchoSQLiteDB;
 use hancho::db::types::{BentoJobState, JobRequestId};
 use hancho::job_queue::JobQueue;
-use hancho::test_helpers::bento_api_mock::MockBentoClient;
+use hancho::test_helpers::bento_api_mock::MockBentoApiFactory;
 use hancho::worker_registry::WorkerRegistry;
 use sqlx::SqlitePool;
 use std::sync::{Arc, Once};
@@ -24,7 +24,7 @@ pub fn init_logger(filter: &str) {
 }
 
 pub struct TestContext {
-    pub worker_registry: Arc<WorkerRegistry<MockBentoClient>>,
+    pub worker_registry: Arc<WorkerRegistry>,
     pub job_queue: Arc<JobQueue>,
     pub db: Arc<HanchoSQLiteDB>,
 }
@@ -40,7 +40,17 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
     let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
     let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
-    let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, 2.0, queue_tx, None).await?);
+    let worker_registry = Arc::new(
+        WorkerRegistry::new(
+            db.clone(),
+            1,
+            2.0,
+            queue_tx,
+            None,
+            Arc::new(MockBentoApiFactory),
+        )
+        .await?,
+    );
 
     let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, 3));
 

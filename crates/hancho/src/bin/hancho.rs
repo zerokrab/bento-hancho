@@ -4,6 +4,7 @@ use hancho::api;
 use hancho::db::HanchoSQLiteDB;
 use hancho::job_queue::JobQueue;
 use hancho::metrics::Metrics;
+use hancho::worker::api::ProductionBentoApiFactory;
 use hancho::worker_registry::WorkerRegistry;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
@@ -72,6 +73,7 @@ async fn main() -> Result<()> {
             args.timeout_multiplier,
             queue_tx,
             Some(metrics.worker.clone()),
+            Arc::new(ProductionBentoApiFactory),
         )
         .await?,
     );

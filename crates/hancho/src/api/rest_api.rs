@@ -162,7 +162,7 @@ async fn image_upload<B: BentoAPI>(
 ) -> Result<Json<ImgUploadRes>, AppError> {
     let new_img_key = format!("{ELF_BUCKET_DIR}/{image_id}");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_img_key)
         .await
         .context("Failed to check if object exists")?
@@ -182,7 +182,7 @@ async fn image_upload_put<B: BentoAPI>(
 ) -> Result<(), AppError> {
     let new_img_key = format!("{ELF_BUCKET_DIR}/{image_id}");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_img_key)
         .await
         .context("Failed to check if object exists")?
@@ -202,7 +202,7 @@ async fn image_upload_put<B: BentoAPI>(
     }
 
     state
-        .require_s3()?
+        .s3_client
         .write_buf_to_s3(&new_img_key, body_bytes.to_vec())
         .await
         .context("Failed to upload image to object store")?;
@@ -219,7 +219,7 @@ async fn input_upload<B: BentoAPI>(
 
     let new_img_key = format!("{INPUT_BUCKET_DIR}/{input_id}");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_img_key)
         .await
         .context("Failed to check if object exists")?
@@ -241,7 +241,7 @@ async fn input_upload_put<B: BentoAPI>(
 ) -> Result<(), AppError> {
     let new_input_key = format!("{INPUT_BUCKET_DIR}/{input_id}");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_input_key)
         .await
         .context("Failed to check if object exists")?
@@ -254,7 +254,7 @@ async fn input_upload_put<B: BentoAPI>(
         .await
         .context("Failed to convert body to bytes")?;
     state
-        .require_s3()?
+        .s3_client
         .write_buf_to_s3(&new_input_key, body_bytes.to_vec())
         .await
         .context("Failed to upload input to object store")?;
@@ -270,7 +270,7 @@ async fn receipt_upload<B: BentoAPI>(
     let receipt_id = Uuid::new_v4();
     let new_receipt_key = format!("{RECEIPT_BUCKET_DIR}/{STARK_BUCKET_DIR}/{receipt_id}.bincode");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -292,7 +292,7 @@ async fn receipt_upload_put<B: BentoAPI>(
 ) -> Result<(), AppError> {
     let new_receipt_key = format!("{RECEIPT_BUCKET_DIR}/{STARK_BUCKET_DIR}/{receipt_id}.bincode");
     if state
-        .require_s3()?
+        .s3_client
         .object_exists(&new_receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -305,7 +305,7 @@ async fn receipt_upload_put<B: BentoAPI>(
         .await
         .context("Failed to convert body to bytes")?;
     state
-        .require_s3()?
+        .s3_client
         .write_buf_to_s3(&new_receipt_key, body_bytes.to_vec())
         .await
         .context("Failed to upload receipt to object store")?;
@@ -388,7 +388,7 @@ async fn stark_download<B: BentoAPI>(
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{STARK_BUCKET_DIR}/{job_id}.bincode");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -397,7 +397,7 @@ async fn stark_download<B: BentoAPI>(
     }
 
     let receipt = state
-        .require_s3()?
+        .s3_client
         .read_buf_from_s3(&receipt_key)
         .await
         .context("Failed to read from object store")?;
@@ -413,7 +413,7 @@ async fn receipt_download<B: BentoAPI>(
 ) -> Result<Json<ReceiptDownload>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{STARK_BUCKET_DIR}/{job_id}.bincode");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -433,7 +433,7 @@ async fn preflight_journal<B: BentoAPI>(
 ) -> Result<Vec<u8>, AppError> {
     let journal_key = format!("{PREFLIGHT_JOURNALS_BUCKET_DIR}/{job_id}.bin");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&journal_key)
         .await
         .context("Failed to check if object exists")?
@@ -442,7 +442,7 @@ async fn preflight_journal<B: BentoAPI>(
     }
 
     let receipt = state
-        .require_s3()?
+        .s3_client
         .read_buf_from_s3(&journal_key)
         .await
         .context("Failed to read from object store")?;
@@ -577,7 +577,7 @@ async fn groth16_download<B: BentoAPI>(
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{GROTH16_BUCKET_DIR}/{job_id}.bincode");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -586,7 +586,7 @@ async fn groth16_download<B: BentoAPI>(
     }
 
     let receipt = state
-        .require_s3()?
+        .s3_client
         .read_buf_from_s3(&receipt_key)
         .await
         .context("Failed to read from object store")?;
@@ -601,7 +601,7 @@ async fn blake3_groth16_download<B: BentoAPI>(
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{BLAKE3_GROTH16_BUCKET_DIR}/{job_id}.bincode");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -610,7 +610,7 @@ async fn blake3_groth16_download<B: BentoAPI>(
     }
 
     let receipt = state
-        .require_s3()?
+        .s3_client
         .read_buf_from_s3(&receipt_key)
         .await
         .context("Failed to read from object store")?;
@@ -625,7 +625,7 @@ async fn get_work_receipt<B: BentoAPI>(
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}.bincode");
     if !state
-        .require_s3()?
+        .s3_client
         .object_exists(&receipt_key)
         .await
         .context("Failed to check if object exists")?
@@ -634,7 +634,7 @@ async fn get_work_receipt<B: BentoAPI>(
     }
 
     let receipt = state
-        .require_s3()?
+        .s3_client
         .read_buf_from_s3(&receipt_key)
         .await
         .context("Failed to read from object store")?;
@@ -646,7 +646,7 @@ const LIST_WORK_RECEIPTS_PATH: &str = "/work-receipts";
 async fn list_work_receipts<B: BentoAPI>(
     State(state): State<Arc<AppState<B>>>,
 ) -> Result<Json<WorkReceiptList>, AppError> {
-    let s3 = state.require_s3()?;
+    let s3 = &state.s3_client;
     let objects = s3
         .list_objects(Some(WORK_RECEIPTS_BUCKET_DIR))
         .await

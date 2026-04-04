@@ -1,7 +1,6 @@
-//! Axum handler tests (no live S3 — uses [`crate::api::AppState::new_for_test`]).
+//! Axum handler tests (dummy S3 client — uses [`crate::api::AppState::new_for_test`]).
 use crate::api::AppState;
 use crate::api::capture_http_request_metrics;
-use crate::api::errors::AppError;
 use crate::api::rest_api::{
     self, BLAKE3_GROTH16_START_PATH, HEALTH_PATH, SNARK_START_PATH, STARK_PROVING_START_PATH,
 };
@@ -44,21 +43,21 @@ async fn setup_stack(
     Ok((db, worker_registry, job_queue))
 }
 
-fn test_app(
+async fn test_app(
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<MockBentoClient>>,
 ) -> axum::Router {
     let metrics = Arc::new(Metrics::new());
-    let state = AppState::new_for_test(job_queue, worker_registry, metrics);
+    let state = AppState::new_for_test(job_queue, worker_registry, metrics).await;
     rest_api::router(state.clone()).merge(worker_api::router(state))
 }
 
-fn test_app_with_metrics_middleware(
+async fn test_app_with_metrics_middleware(
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<MockBentoClient>>,
     metrics: Arc<Metrics>,
 ) -> axum::Router {
-    let state = AppState::new_for_test(job_queue, worker_registry, metrics);
+    let state = AppState::new_for_test(job_queue, worker_registry, metrics).await;
     rest_api::router(state.clone())
         .merge(worker_api::router(state.clone()))
         .layer(axum::middleware::from_fn_with_state(
@@ -71,7 +70,7 @@ fn test_app_with_metrics_middleware(
 async fn prove_stark_no_workers_returns_503(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
-    let app = test_app(queue, registry).into_service();
+    let app = test_app(queue, registry).await.into_service();
 
     let body = serde_json::to_vec(&ProofReq {
         img: "".into(),
@@ -99,7 +98,7 @@ async fn prove_stark_no_workers_returns_503(pool: SqlitePool) -> anyhow::Result<
 async fn prove_groth16_no_workers_returns_503(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
-    let app = test_app(queue, registry).into_service();
+    let app = test_app(queue, registry).await.into_service();
 
     let body = serde_json::to_vec(&SnarkReq {
         session_id: "".into(),
@@ -123,7 +122,7 @@ async fn prove_groth16_no_workers_returns_503(pool: SqlitePool) -> anyhow::Resul
 async fn prove_blake3_groth16_no_workers_returns_503(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
-    let app = test_app(queue, registry).into_service();
+    let app = test_app(queue, registry).await.into_service();
 
     let body = serde_json::to_vec(&SnarkReq {
         session_id: "".into(),
@@ -147,7 +146,7 @@ async fn prove_blake3_groth16_no_workers_returns_503(pool: SqlitePool) -> anyhow
 async fn health_check_ok(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
-    let app = test_app(queue, registry).into_service();
+    let app = test_app(queue, registry).await.into_service();
 
     let res = app
         .oneshot(
@@ -166,7 +165,7 @@ async fn health_check_ok(pool: SqlitePool) -> anyhow::Result<()> {
 async fn worker_crud_flow(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
-    let router = test_app(queue, registry);
+    let router = test_app(queue, registry).await;
 
     let wid: WorkerId = "handler-test-worker".into();
     let cfg = WorkerConfig {
@@ -254,25 +253,13 @@ async fn worker_crud_flow(pool: SqlitePool) -> anyhow::Result<()> {
 }
 
 #[sqlx::test]
-async fn require_s3_returns_internal_when_not_configured(pool: SqlitePool) -> anyhow::Result<()> {
-    init_logger();
-    let (_db, registry, queue) = setup_stack(pool).await?;
-    let metrics = Arc::new(Metrics::new());
-    let state = AppState::new_for_test(queue, registry, metrics);
-    let err = match state.require_s3() {
-        Ok(_) => panic!("expected require_s3 to fail without S3"),
-        Err(e) => e,
-    };
-    assert!(matches!(err, AppError::InternalErr(_)));
-    Ok(())
-}
-
-#[sqlx::test]
 async fn capture_http_request_metrics_increments_counter(pool: SqlitePool) -> anyhow::Result<()> {
     init_logger();
     let (_db, registry, queue) = setup_stack(pool).await?;
     let metrics = Arc::new(Metrics::new());
-    let app = test_app_with_metrics_middleware(queue, registry, metrics.clone()).into_service();
+    let app = test_app_with_metrics_middleware(queue, registry, metrics.clone())
+        .await
+        .into_service();
 
     let labels = RequestLabels {
         method: "GET".into(),

@@ -1,10 +1,9 @@
-use crate::api::errors::AppError;
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
 use crate::worker::api::{BentoAPI, BentoClient};
 use crate::worker_registry::WorkerRegistry;
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
     middleware,
@@ -53,7 +52,7 @@ pub struct ApiArgs {
 }
 
 pub struct AppState<B: BentoAPI = BentoClient> {
-    s3_client: Option<S3Client>,
+    s3_client: S3Client,
     job_queue: Arc<JobQueue>,
     worker_registry: Arc<WorkerRegistry<B>>,
     metrics: Arc<Metrics>,
@@ -90,7 +89,7 @@ impl AppState<BentoClient> {
             .transpose()?;
 
         Ok(Arc::new(Self {
-            s3_client: Some(s3_client),
+            s3_client,
             job_queue,
             worker_registry,
             metrics,
@@ -99,23 +98,26 @@ impl AppState<BentoClient> {
     }
 }
 
-impl<B: BentoAPI> AppState<B> {
-    pub fn require_s3(&self) -> Result<&S3Client, AppError> {
-        self.s3_client
-            .as_ref()
-            .ok_or_else(|| AppError::InternalErr(anyhow!("S3 client is not configured")))
-    }
-}
-
 #[cfg(test)]
 impl<B: BentoAPI> AppState<B> {
-    pub(crate) fn new_for_test(
+    pub(crate) async fn new_for_test(
         job_queue: Arc<JobQueue>,
         worker_registry: Arc<WorkerRegistry<B>>,
         metrics: Arc<Metrics>,
     ) -> Arc<Self> {
+        // S3 client is not connected in test mode; S3 handler paths are covered by integration tests.
+        let s3_client = S3Client::from_minio(
+            "http://127.0.0.1:9",
+            "hancho-test-bucket",
+            "test-access-key",
+            "test-secret-key",
+            "us-west-2",
+        )
+        .await
+        .expect("failed to construct dummy S3 client for unit tests");
+
         Arc::new(Self {
-            s3_client: None,
+            s3_client,
             job_queue,
             worker_registry,
             metrics,

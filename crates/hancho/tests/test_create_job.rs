@@ -5,6 +5,7 @@ use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
 use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
 use hancho::mock_uuid;
+use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::test_helpers::init_worker_registry;
 use workflow_common::CompressType;
 
@@ -24,15 +25,15 @@ async fn test_create_stark_job() -> Result<()> {
 
     let job_id: BentoUuid = mock_uuid!(1);
 
-    let worker_client = ctx
-        .worker_registry
-        .workers
-        .read()
-        .await
-        .get("worker1")
-        .unwrap()
-        .bento_client
-        .clone();
+    let worker_client = MockBentoClient::from_dyn_bento(
+        &ctx.worker_registry
+            .workers
+            .read()
+            .await
+            .get("worker1")
+            .unwrap()
+            .bento_client,
+    );
 
     worker_client.set_job_ids(vec![job_id.clone()]).await;
     worker_client
@@ -86,15 +87,15 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
 
-    let worker_client = ctx
-        .worker_registry
-        .workers
-        .read()
-        .await
-        .get("worker1")
-        .unwrap()
-        .bento_client
-        .clone();
+    let worker_client = MockBentoClient::from_dyn_bento(
+        &ctx.worker_registry
+            .workers
+            .read()
+            .await
+            .get("worker1")
+            .unwrap()
+            .bento_client,
+    );
 
     worker_client
         .set_job_ids(vec![job1_id.clone(), job2_id.clone()])
@@ -210,15 +211,15 @@ async fn test_create_snark_job() -> Result<()> {
 
     let job_id = mock_uuid!(1);
 
-    let worker_client = ctx
-        .worker_registry
-        .workers
-        .read()
-        .await
-        .get("worker1")
-        .unwrap()
-        .bento_client
-        .clone();
+    let worker_client = MockBentoClient::from_dyn_bento(
+        &ctx.worker_registry
+            .workers
+            .read()
+            .await
+            .get("worker1")
+            .unwrap()
+            .bento_client,
+    );
 
     worker_client.set_job_ids(vec![job_id.clone()]).await;
     worker_client
@@ -272,15 +273,15 @@ async fn test_create_snark_blake3_job() -> Result<()> {
 
     let job_id = mock_uuid!(1);
 
-    let worker_client = ctx
-        .worker_registry
-        .workers
-        .read()
-        .await
-        .get("worker1")
-        .unwrap()
-        .bento_client
-        .clone();
+    let worker_client = MockBentoClient::from_dyn_bento(
+        &ctx.worker_registry
+            .workers
+            .read()
+            .await
+            .get("worker1")
+            .unwrap()
+            .bento_client,
+    );
 
     worker_client.set_job_ids(vec![job_id.clone()]).await;
     worker_client

@@ -3,7 +3,6 @@ use crate::db::types::{
     BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
 };
 use crate::worker::WorkerConfig;
-use crate::worker::api::BentoAPI;
 use crate::worker_registry::WorkerRegistry;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -38,13 +37,10 @@ pub async fn init_worker_db(id: u32, db: &HanchoSQLiteDB) -> Result<(WorkerId, W
     Ok((worker_id, config))
 }
 
-pub async fn init_worker_registry<B>(
+pub async fn init_worker_registry(
     id: u32,
-    register: &WorkerRegistry<B>,
-) -> Result<(WorkerId, WorkerConfig)>
-where
-    B: BentoAPI,
-{
+    register: &WorkerRegistry,
+) -> Result<(WorkerId, WorkerConfig)> {
     let worker_id = WorkerId::from(format!("worker{id}"));
     let config = WorkerConfig {
         api_url: format!("http://{id}"),
@@ -111,6 +107,7 @@ pub async fn wait_for_channel<T>(c: &mut Receiver<T>) -> Result<Option<T>> {
 pub mod bento_api_mock {
     use super::*;
     use crate::metrics::worker::WorkerMetrics;
+    use crate::worker::api::{BentoAPI, BentoApiFactory};
     use crate::worker::errors::WorkerErr;
     use anyhow::anyhow;
     use async_trait::async_trait;
@@ -128,6 +125,14 @@ pub mod bento_api_mock {
     }
 
     impl MockBentoClient {
+        /// Downcast `Arc<dyn BentoAPI>` when the backing is this mock (tests).
+        pub fn from_dyn_bento(b: &Arc<dyn BentoAPI>) -> &MockBentoClient {
+            b.as_ref()
+                .as_any()
+                .downcast_ref::<MockBentoClient>()
+                .expect("expected MockBentoClient")
+        }
+
         pub async fn set_next_job_id(&self, uuid: &BentoUuid) {
             self.job_ids.lock().await.push_back(uuid.clone());
         }
@@ -217,6 +222,10 @@ pub mod bento_api_mock {
 
     #[async_trait]
     impl BentoAPI for MockBentoClient {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
         async fn new(
             _worker_id: &str,
             _taskdb_url: &str,
@@ -311,6 +320,22 @@ pub mod bento_api_mock {
 
         async fn ping(&self) -> Result<(), WorkerErr> {
             Ok(())
+        }
+    }
+
+    pub struct MockBentoApiFactory;
+
+    #[async_trait]
+    impl BentoApiFactory for MockBentoApiFactory {
+        async fn create_client(
+            &self,
+            worker_id: &WorkerId,
+            cfg: &WorkerConfig,
+            metrics: Option<Arc<WorkerMetrics>>,
+        ) -> Result<Arc<dyn BentoAPI>, WorkerErr> {
+            Ok(Arc::new(
+                MockBentoClient::new(worker_id, &cfg.taskdb_url, &cfg.api_url, metrics).await?,
+            ))
         }
     }
 }

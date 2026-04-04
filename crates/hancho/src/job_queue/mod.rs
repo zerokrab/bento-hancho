@@ -163,7 +163,7 @@ impl JobQueue {
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
-    use crate::test_helpers::bento_api_mock::MockBentoClient;
+    use crate::test_helpers::bento_api_mock::MockBentoApiFactory;
     use crate::test_helpers::{init_logger, init_worker_registry};
     use crate::worker_registry::WorkerRegistry;
     use anyhow::Result;
@@ -174,7 +174,7 @@ mod tests {
         pool: SqlitePool,
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
-        Arc<WorkerRegistry<MockBentoClient>>,
+        Arc<WorkerRegistry>,
         JobQueue,
         Receiver<WorkerRegistryMsg>,
     )> {
@@ -185,8 +185,16 @@ mod tests {
         let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
         let (queue_tx, _) = tokio::sync::mpsc::channel(100);
 
-        let registry: Arc<WorkerRegistry<MockBentoClient>> = Arc::new(
-            WorkerRegistry::new(db.clone(), Duration::MAX.as_secs(), 2.0, queue_tx, None).await?,
+        let registry: Arc<WorkerRegistry> = Arc::new(
+            WorkerRegistry::new(
+                db.clone(),
+                Duration::MAX.as_secs(),
+                2.0,
+                queue_tx,
+                None,
+                Arc::new(MockBentoApiFactory),
+            )
+            .await?,
         );
         let queue = JobQueue::new(db.clone(), registry_tx, 3);
 

@@ -1,7 +1,6 @@
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
-use crate::worker::api::BentoClient;
 use crate::worker_registry::WorkerRegistry;
 use anyhow::Context;
 use axum::{
@@ -54,7 +53,7 @@ pub struct ApiArgs {
 pub struct AppState {
     s3_client: S3Client,
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<BentoClient>>,
+    worker_registry: Arc<WorkerRegistry>,
     metrics: Arc<Metrics>,
     s3_external_url: Option<url::Url>,
 }
@@ -63,7 +62,7 @@ impl AppState {
     pub async fn new(
         args: &ApiArgs,
         job_queue: Arc<JobQueue>,
-        worker_registry: Arc<WorkerRegistry<BentoClient>>,
+        worker_registry: Arc<WorkerRegistry>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
         let s3_client = S3Client::from_minio(
@@ -101,7 +100,7 @@ impl AppState {
 pub async fn run(
     args: &ApiArgs,
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<BentoClient>>,
+    worker_registry: Arc<WorkerRegistry>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
     let app_state = AppState::new(args, job_queue, worker_registry, metrics)

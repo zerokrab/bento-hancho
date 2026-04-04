@@ -85,10 +85,10 @@ pub struct WorkerConfig {
     pub max_cycles: u32,
 }
 
-pub struct Worker<B> {
+pub struct Worker {
     pub id: WorkerId,
     pub cfg: RwLock<WorkerConfig>,
-    pub bento_client: Arc<B>,
+    pub bento_client: Arc<dyn BentoAPI>,
     db: Arc<HanchoSQLiteDB>,
     job_updates: Sender<JobQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
@@ -96,7 +96,7 @@ pub struct Worker<B> {
     timeout_multiplier: f64,
 }
 
-impl<B: BentoAPI> Worker<B> {
+impl Worker {
     #[instrument(skip_all, name = "", fields(worker_id = id.clone()))]
     pub async fn new(
         id: &WorkerId,
@@ -105,11 +105,10 @@ impl<B: BentoAPI> Worker<B> {
         job_updates: Sender<JobQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
         timeout_multiplier: f64,
+        bento_client: Arc<dyn BentoAPI>,
     ) -> Result<Self, WorkerErr> {
-        let bento_api = Arc::new(B::new(id, &cfg.taskdb_url, &cfg.api_url, metrics.clone()).await?);
-
         // Ensure API is reachable
-        bento_api.clone().ping().await?;
+        bento_client.clone().ping().await?;
 
         if let Some(metrics) = &metrics {
             metrics.set_expected_cycles(id, cfg.max_cycles);
@@ -119,7 +118,7 @@ impl<B: BentoAPI> Worker<B> {
             id: id.clone(),
             cfg: RwLock::new(cfg.clone()),
             db,
-            bento_client: bento_api,
+            bento_client,
             job_updates,
             metrics,
             monitor_cancel: Mutex::new(None),
@@ -404,25 +403,33 @@ mod tests {
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{init_job_request, init_logger, init_worker_job};
+    use crate::worker::api::BentoAPI;
     use bonsai_sdk::responses::SessionStatusRes;
     use sqlx::SqlitePool;
     use taskdb::SqlxError;
     use tokio::sync::mpsc::Receiver;
 
-    async fn init_worker_db<B>(
-        db: Arc<HanchoSQLiteDB>,
-        tx: Sender<JobQueueMsg>,
-    ) -> Result<Worker<B>>
-    where
-        B: BentoAPI,
-    {
+    async fn init_worker_db(db: Arc<HanchoSQLiteDB>, tx: Sender<JobQueueMsg>) -> Result<Worker> {
         let id = WorkerId::from("worker1");
         let worker_config = WorkerConfig {
             api_url: "".to_string(),
             taskdb_url: "".to_string(),
             max_cycles: 1000,
         };
-        let worker = Worker::new(&id, &worker_config, db.clone(), tx.clone(), None, 2.0).await?;
+        let bento_client: Arc<dyn BentoAPI> = Arc::new(
+            MockBentoClient::new(&id, &worker_config.taskdb_url, &worker_config.api_url, None)
+                .await?,
+        );
+        let worker = Worker::new(
+            &id,
+            &worker_config,
+            db.clone(),
+            tx.clone(),
+            None,
+            2.0,
+            bento_client,
+        )
+        .await?;
         db.upsert_worker(&id, &worker_config).await?;
 
         Ok(worker)
@@ -434,7 +441,7 @@ mod tests {
         Arc<HanchoSQLiteDB>,
         Sender<JobQueueMsg>,
         Receiver<JobQueueMsg>,
-        Arc<Worker<MockBentoClient>>,
+        Arc<Worker>,
     )> {
         init_logger();
 
@@ -513,7 +520,7 @@ mod tests {
         let request = init_job_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
-        let bento_api = worker.bento_client.clone();
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
 
         bento_api.set_next_job_id(&job_id).await;
         bento_api
@@ -562,7 +569,7 @@ mod tests {
         let request = init_job_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
-        let bento_api = worker.bento_client.clone();
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
 
         bento_api.set_next_job_id(&job_id).await;
         bento_api
@@ -618,7 +625,7 @@ mod tests {
         )
         .await?;
 
-        let bento_api = worker.bento_client.clone();
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
 
         bento_api
             .set_next_job_state(&job_id, Ok(BentoJobState::Running))
@@ -661,7 +668,7 @@ mod tests {
         )
         .await?;
 
-        let bento_api = worker.bento_client.clone();
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
 
         bento_api.set_next_job_id(&job_id).await;
 

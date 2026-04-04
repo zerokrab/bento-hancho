@@ -13,7 +13,7 @@ use crate::metrics::api::RequestLabels;
 use crate::test_helpers::bento_api_mock::MockBentoClient;
 use crate::test_helpers::init_logger;
 use crate::worker::WorkerConfig;
-use crate::worker_registry::WorkerRegistry;
+use crate::worker_registry::{WorkerRegistry, WorkerRegistryAPI};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
@@ -26,7 +26,7 @@ async fn setup_stack(
     pool: SqlitePool,
 ) -> anyhow::Result<(
     Arc<HanchoSQLiteDB>,
-    Arc<WorkerRegistry<MockBentoClient>>,
+    Arc<dyn WorkerRegistryAPI>,
     Arc<JobQueue>,
 )> {
     let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
@@ -34,18 +34,19 @@ async fn setup_stack(
     let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
     let (registry_tx, registry_rx) = tokio::sync::mpsc::channel(100);
 
-    let worker_registry = Arc::new(WorkerRegistry::new(db.clone(), 1, 2.0, queue_tx, None).await?);
+    let worker_registry: Arc<WorkerRegistry<MockBentoClient>> =
+        Arc::new(WorkerRegistry::<MockBentoClient>::new(db.clone(), 1, 2.0, queue_tx, None).await?);
     let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, 3));
 
     job_queue.clone().start_monitor(queue_rx);
     worker_registry.clone().start_monitor(registry_rx);
 
-    Ok((db, worker_registry, job_queue))
+    Ok((db, worker_registry as Arc<dyn WorkerRegistryAPI>, job_queue))
 }
 
 async fn test_app(
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<MockBentoClient>>,
+    worker_registry: Arc<dyn WorkerRegistryAPI>,
 ) -> axum::Router {
     let metrics = Arc::new(Metrics::new());
     let state = AppState::new_for_test(job_queue, worker_registry, metrics).await;
@@ -54,7 +55,7 @@ async fn test_app(
 
 async fn test_app_with_metrics_middleware(
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<MockBentoClient>>,
+    worker_registry: Arc<dyn WorkerRegistryAPI>,
     metrics: Arc<Metrics>,
 ) -> axum::Router {
     let state = AppState::new_for_test(job_queue, worker_registry, metrics).await;

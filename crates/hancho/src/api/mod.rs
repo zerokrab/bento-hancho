@@ -1,8 +1,8 @@
 use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
-use crate::worker::api::{BentoAPI, BentoClient};
-use crate::worker_registry::WorkerRegistry;
+use crate::worker::api::BentoClient;
+use crate::worker_registry::{WorkerRegistry, WorkerRegistryAPI};
 use anyhow::Context;
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -51,15 +51,15 @@ pub struct ApiArgs {
     s3_external_url: Option<String>,
 }
 
-pub struct AppState<B: BentoAPI = BentoClient> {
+pub struct AppState {
     s3_client: S3Client,
     job_queue: Arc<JobQueue>,
-    worker_registry: Arc<WorkerRegistry<B>>,
+    worker_registry: Arc<dyn WorkerRegistryAPI>,
     metrics: Arc<Metrics>,
     s3_external_url: Option<url::Url>,
 }
 
-impl AppState<BentoClient> {
+impl AppState {
     pub async fn new(
         args: &ApiArgs,
         job_queue: Arc<JobQueue>,
@@ -91,7 +91,7 @@ impl AppState<BentoClient> {
         Ok(Arc::new(Self {
             s3_client,
             job_queue,
-            worker_registry,
+            worker_registry: worker_registry as Arc<dyn WorkerRegistryAPI>,
             metrics,
             s3_external_url,
         }))
@@ -99,10 +99,10 @@ impl AppState<BentoClient> {
 }
 
 #[cfg(test)]
-impl<B: BentoAPI> AppState<B> {
+impl AppState {
     pub(crate) async fn new_for_test(
         job_queue: Arc<JobQueue>,
-        worker_registry: Arc<WorkerRegistry<B>>,
+        worker_registry: Arc<dyn WorkerRegistryAPI>,
         metrics: Arc<Metrics>,
     ) -> Arc<Self> {
         // S3 client is not connected in test mode; S3 handler paths are covered by integration tests.
@@ -135,7 +135,7 @@ pub async fn run(
     worker_registry: Arc<WorkerRegistry<BentoClient>>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {
-    let app_state = AppState::<BentoClient>::new(args, job_queue, worker_registry, metrics)
+    let app_state = AppState::new(args, job_queue, worker_registry, metrics)
         .await
         .context("Failed to initialize AppState")?;
     let listener = tokio::net::TcpListener::bind(&args.bind_addr)
@@ -162,9 +162,9 @@ pub async fn run(
     Ok(())
 }
 
-pub async fn capture_http_request_metrics<B: BentoAPI>(
+pub async fn capture_http_request_metrics(
     matched_path: Option<MatchedPath>,
-    State(state): State<Arc<AppState<B>>>,
+    State(state): State<Arc<AppState>>,
     req: Request,
     next: Next,
 ) -> Response {

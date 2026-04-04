@@ -8,6 +8,7 @@ use crate::worker::api::BentoAPI;
 use crate::worker::errors::WorkerErr;
 use crate::worker::{Worker, WorkerConfig, WorkerState};
 use anyhow::{Result, anyhow};
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -414,6 +415,60 @@ where
                 Err(e.into())
             }
         }
+    }
+}
+
+#[async_trait]
+pub trait WorkerRegistryAPI: Send + Sync + 'static {
+    async fn register_worker(
+        &self,
+        id: &WorkerId,
+        config: &WorkerConfig,
+    ) -> Result<(), WorkerRegistryErr>;
+
+    async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr>;
+
+    async fn get_workers_info(&self) -> Result<Vec<WorkerInfo>, WorkerRegistryErr>;
+
+    async fn get_worker_info(&self, id: &WorkerId)
+    -> Result<Option<WorkerInfo>, WorkerRegistryErr>;
+
+    async fn has_online_worker(&self) -> Result<bool, WorkerRegistryErr>;
+
+    async fn sync_metrics(&self, metrics: &Metrics);
+}
+
+#[async_trait]
+impl<B: BentoAPI> WorkerRegistryAPI for WorkerRegistry<B> {
+    async fn register_worker(
+        &self,
+        id: &WorkerId,
+        config: &WorkerConfig,
+    ) -> Result<(), WorkerRegistryErr> {
+        WorkerRegistry::register_worker(self, id, config).await
+    }
+
+    async fn deregister_worker(&self, worker_id: &WorkerId) -> Result<(), WorkerRegistryErr> {
+        WorkerRegistry::deregister_worker(self, worker_id).await
+    }
+
+    async fn get_workers_info(&self) -> Result<Vec<WorkerInfo>, WorkerRegistryErr> {
+        WorkerRegistry::get_workers_info(self).await
+    }
+
+    async fn get_worker_info(
+        &self,
+        id: &WorkerId,
+    ) -> Result<Option<WorkerInfo>, WorkerRegistryErr> {
+        WorkerRegistry::get_worker_info(self, id).await
+    }
+
+    async fn has_online_worker(&self) -> Result<bool, WorkerRegistryErr> {
+        WorkerRegistry::has_online_worker(self).await
+    }
+
+    async fn sync_metrics(&self, metrics: &Metrics) {
+        WorkerRegistry::sync_metrics(self, metrics).await
     }
 }
 

@@ -1,7 +1,6 @@
 pub use crate::api::AppState;
 use crate::api::errors::AppError;
 use crate::db::types::JobStatus;
-use crate::worker::api::BentoAPI;
 use crate::worker_registry::WorkerRegistryErr;
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -155,8 +154,8 @@ const USER_ID: &str = "default_user";
 const MAX_UPLOAD_SIZE: usize = usize::MAX;
 
 pub(crate) const IMAGE_UPLOAD_PATH: &str = "/images/upload/:image_id";
-async fn image_upload<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn image_upload(
+    State(state): State<Arc<AppState>>,
     Path(image_id): Path<String>,
     Host(hostname): Host,
 ) -> Result<Json<ImgUploadRes>, AppError> {
@@ -175,8 +174,8 @@ async fn image_upload<B: BentoAPI>(
     }))
 }
 
-async fn image_upload_put<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn image_upload_put(
+    State(state): State<Arc<AppState>>,
     Path(image_id): Path<String>,
     body: Body,
 ) -> Result<(), AppError> {
@@ -211,8 +210,8 @@ async fn image_upload_put<B: BentoAPI>(
 }
 
 pub(crate) const INPUT_UPLOAD_PATH: &str = "/inputs/upload";
-async fn input_upload<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn input_upload(
+    State(state): State<Arc<AppState>>,
     Host(hostname): Host,
 ) -> Result<Json<UploadRes>, AppError> {
     let input_id = Uuid::new_v4();
@@ -234,8 +233,8 @@ async fn input_upload<B: BentoAPI>(
 }
 
 pub(crate) const INPUT_UPLOAD_PUT_PATH: &str = "/inputs/upload/:input_id";
-async fn input_upload_put<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn input_upload_put(
+    State(state): State<Arc<AppState>>,
     Path(input_id): Path<String>,
     body: Body,
 ) -> Result<(), AppError> {
@@ -263,8 +262,8 @@ async fn input_upload_put<B: BentoAPI>(
 }
 
 pub(crate) const RECEIPT_UPLOAD_PATH: &str = "/receipts/upload";
-async fn receipt_upload<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn receipt_upload(
+    State(state): State<Arc<AppState>>,
     Host(hostname): Host,
 ) -> Result<Json<UploadRes>, AppError> {
     let receipt_id = Uuid::new_v4();
@@ -285,8 +284,8 @@ async fn receipt_upload<B: BentoAPI>(
 }
 
 pub(crate) const RECEIPT_UPLOAD_PUT_PATH: &str = "/receipts/upload/:receipt_id";
-async fn receipt_upload_put<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn receipt_upload_put(
+    State(state): State<Arc<AppState>>,
     Path(receipt_id): Path<String>,
     body: Body,
 ) -> Result<(), AppError> {
@@ -316,8 +315,8 @@ async fn receipt_upload_put<B: BentoAPI>(
 // Stark routes
 
 pub(crate) const STARK_PROVING_START_PATH: &str = "/sessions/create";
-async fn prove_stark<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn prove_stark(
+    State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
     Json(stark_req): Json<ProofReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
@@ -343,8 +342,8 @@ async fn prove_stark<B: BentoAPI>(
 }
 
 const STARK_STATUS_PATH: &str = "/sessions/status/:job_id";
-async fn stark_status<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn stark_status(
+    State(state): State<Arc<AppState>>,
     Host(_hostname): Host,
     Path(job_id): Path<Uuid>,
     ExtractApiKey(_api_key): ExtractApiKey,
@@ -382,8 +381,8 @@ async fn stark_status<B: BentoAPI>(
 
 const GET_STARK_PATH: &str = "/receipts/stark/receipt/:job_id";
 
-async fn stark_download<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn stark_download(
+    State(state): State<Arc<AppState>>,
     Path(job_id): Path<Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{STARK_BUCKET_DIR}/{job_id}.bincode");
@@ -406,8 +405,8 @@ async fn stark_download<B: BentoAPI>(
 }
 
 const RECEIPT_DOWNLOAD_PATH: &str = "/receipts/:job_id";
-async fn receipt_download<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn receipt_download(
+    State(state): State<Arc<AppState>>,
     Path(job_id): Path<Uuid>,
     Host(hostname): Host,
 ) -> Result<Json<ReceiptDownload>, AppError> {
@@ -427,8 +426,8 @@ async fn receipt_download<B: BentoAPI>(
 }
 
 const GET_JOURNAL_PATH: &str = "/sessions/exec_only_journal/:job_id";
-async fn preflight_journal<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn preflight_journal(
+    State(state): State<Arc<AppState>>,
     Path(job_id): Path<Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let journal_key = format!("{PREFLIGHT_JOURNALS_BUCKET_DIR}/{job_id}.bin");
@@ -453,8 +452,8 @@ async fn preflight_journal<B: BentoAPI>(
 // Snark routes
 
 pub(crate) const SNARK_START_PATH: &str = "/snark/create";
-async fn prove_groth16<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn prove_groth16(
+    State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
     Json(start_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
@@ -480,8 +479,8 @@ async fn prove_groth16<B: BentoAPI>(
 }
 
 pub(crate) const BLAKE3_GROTH16_START_PATH: &str = "/shrink_bitvm2/create";
-async fn prove_blake3_groth16<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn prove_blake3_groth16(
+    State(state): State<Arc<AppState>>,
     ExtractApiKey(api_key): ExtractApiKey,
     Json(snark_req): Json<SnarkReq>,
 ) -> Result<Json<CreateSessRes>, AppError> {
@@ -507,8 +506,8 @@ async fn prove_blake3_groth16<B: BentoAPI>(
 }
 
 const BLAKE3_GROTH16_STATUS_PATH: &str = "/shrink_bitvm2/status/:job_id";
-async fn blake3_groth16_status<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn blake3_groth16_status(
+    State(state): State<Arc<AppState>>,
     ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
     Host(_hostname): Host,
@@ -539,8 +538,8 @@ async fn blake3_groth16_status<B: BentoAPI>(
 }
 
 const SNARK_STATUS_PATH: &str = "/snark/status/:job_id";
-async fn groth16_status<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn groth16_status(
+    State(state): State<Arc<AppState>>,
     ExtractApiKey(_api_key): ExtractApiKey,
     Path(job_id): Path<Uuid>,
     Host(_hostname): Host,
@@ -571,8 +570,8 @@ async fn groth16_status<B: BentoAPI>(
 }
 
 const GET_GROTH16_PATH: &str = "/receipts/groth16/receipt/:job_id";
-async fn groth16_download<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn groth16_download(
+    State(state): State<Arc<AppState>>,
     Path(job_id): Path<Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{GROTH16_BUCKET_DIR}/{job_id}.bincode");
@@ -595,8 +594,8 @@ async fn groth16_download<B: BentoAPI>(
 }
 
 const GET_BLAKE3_GROTH16_PATH: &str = "/receipts/shrink_bitvm2/receipt/:job_id";
-async fn blake3_groth16_download<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn blake3_groth16_download(
+    State(state): State<Arc<AppState>>,
     Path(job_id): Path<Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{RECEIPT_BUCKET_DIR}/{BLAKE3_GROTH16_BUCKET_DIR}/{job_id}.bincode");
@@ -619,8 +618,8 @@ async fn blake3_groth16_download<B: BentoAPI>(
 }
 
 const GET_WORK_RECEIPT_PATH: &str = "/work-receipts/:receipt_id";
-async fn get_work_receipt<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn get_work_receipt(
+    State(state): State<Arc<AppState>>,
     Path(receipt_id): Path<String>,
 ) -> Result<Vec<u8>, AppError> {
     let receipt_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{receipt_id}.bincode");
@@ -643,8 +642,8 @@ async fn get_work_receipt<B: BentoAPI>(
 }
 
 const LIST_WORK_RECEIPTS_PATH: &str = "/work-receipts";
-async fn list_work_receipts<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
+async fn list_work_receipts(
+    State(state): State<Arc<AppState>>,
 ) -> Result<Json<WorkReceiptList>, AppError> {
     let s3 = &state.s3_client;
     let objects = s3
@@ -694,9 +693,7 @@ async fn health_check() -> StatusCode {
 }
 
 pub(crate) const GET_METRICS_PATH: &str = "/metrics";
-async fn get_metrics<B: BentoAPI>(
-    State(state): State<Arc<AppState<B>>>,
-) -> Result<String, AppError> {
+async fn get_metrics(State(state): State<Arc<AppState>>) -> Result<String, AppError> {
     state.worker_registry.sync_metrics(&state.metrics).await;
     state.job_queue.sync_metrics(&state.metrics).await;
 
@@ -707,7 +704,7 @@ async fn get_metrics<B: BentoAPI>(
     Ok(buffer)
 }
 
-pub fn router<B: BentoAPI>(state: Arc<AppState<B>>) -> Router {
+pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route(HEALTH_PATH, get(health_check))
         .route(IMAGE_UPLOAD_PATH, get(image_upload))

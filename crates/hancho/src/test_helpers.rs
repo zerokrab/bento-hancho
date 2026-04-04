@@ -122,6 +122,8 @@ pub mod bento_api_mock {
         snark_statuses: Mutex<HashMap<BentoUuid, VecDeque<SnarkStatusRes>>>,
         taskdb_job_states: Mutex<HashMap<BentoUuid, VecDeque<Result<BentoJobState, WorkerErr>>>>,
         taskdb_exec_stats: Mutex<HashMap<BentoUuid, VecDeque<ExecutorResp>>>,
+        job_creation_error: Mutex<Option<WorkerErr>>,
+        ping_fail: Mutex<bool>,
     }
 
     impl MockBentoClient {
@@ -218,6 +220,14 @@ pub mod bento_api_mock {
                 );
             }
         }
+
+        pub async fn set_create_job_error(&self, err: WorkerErr) {
+            *self.job_creation_error.lock().await = Some(err);
+        }
+
+        pub async fn set_ping_fail(&self, fail: bool) {
+            *self.ping_fail.lock().await = fail;
+        }
     }
 
     #[async_trait]
@@ -241,6 +251,8 @@ pub mod bento_api_mock {
                 snark_statuses: Mutex::new(HashMap::new()),
                 taskdb_job_states: Mutex::new(HashMap::new()),
                 taskdb_exec_stats: Mutex::new(HashMap::new()),
+                job_creation_error: Mutex::new(None),
+                ping_fail: Mutex::new(false),
             })
         }
 
@@ -249,6 +261,9 @@ pub mod bento_api_mock {
             _user_id: &str,
             _reqs: &ProofReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.job_creation_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             match ids.is_empty() {
                 true => Ok(Uuid::new_v4().to_string()),
@@ -262,6 +277,9 @@ pub mod bento_api_mock {
             _compression: CompressType,
             _reqs: &SnarkReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.job_creation_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             if ids.is_empty() {
                 Ok(Uuid::new_v4().to_string())
@@ -301,7 +319,14 @@ pub mod bento_api_mock {
             _job_id: &BentoUuid,
         ) -> Result<BentoJobState, WorkerErr> {
             let mut map = self.taskdb_job_states.lock().await;
-            let queue = map.get_mut(_job_id).unwrap();
+            let queue = match map.get_mut(_job_id) {
+                Some(q) => q,
+                None => {
+                    return Err(WorkerErr::InternalErr(anyhow!(
+                        "No staged state for job {_job_id}"
+                    )));
+                }
+            };
             queue
                 .pop_front()
                 .ok_or_else(|| WorkerErr::InternalErr(anyhow!("No next job state in mock")))?
@@ -312,13 +337,23 @@ pub mod bento_api_mock {
             _job_id: &BentoUuid,
         ) -> Result<ExecutorResp, WorkerErr> {
             let mut map = self.taskdb_exec_stats.lock().await;
-            let queue = map.get_mut(_job_id).unwrap();
+            let queue = match map.get_mut(_job_id) {
+                Some(q) => q,
+                None => {
+                    return Err(WorkerErr::InternalErr(anyhow!(
+                        "No staged state for job {_job_id}"
+                    )));
+                }
+            };
             Ok(queue
                 .pop_front()
                 .ok_or_else(|| WorkerErr::InternalErr(anyhow!("No next exec_stats in mock")))?)
         }
 
         async fn ping(&self) -> Result<(), WorkerErr> {
+            if *self.ping_fail.lock().await {
+                return Err(WorkerErr::BentoApiConnectionFailed);
+            }
             Ok(())
         }
     }

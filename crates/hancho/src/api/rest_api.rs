@@ -76,18 +76,17 @@ pub(crate) fn work_receipt_base_id_from_key<'a>(
     Some(rid.trim_end_matches(".bincode"))
 }
 
-/// Pure POVW metadata enrichment for `/work-receipts` listing.
+/// Pure POVW metadata enrichment for a single work-receipt entry.
+///
+/// `base_id` is the already-validated receipt identifier (without `.bincode` suffix),
+/// as returned by [`work_receipt_base_id_from_key`].  Callers must call that helper
+/// first; this function does not re-validate the key format.
 pub(crate) fn parse_work_receipt_list_entry(
-    object_key: &str,
-    bucket_prefix: &str,
+    base_id: &str,
     metadata_json: Option<&[u8]>,
     has_povw_receipt: bool,
-) -> Option<WorkReceiptInfo> {
-    let receipt_id = object_key.strip_prefix(&format!("{bucket_prefix}/"))?;
-    if !receipt_id.ends_with(".bincode") || receipt_id.ends_with("_povw.bincode") {
-        return None;
-    }
-    let receipt_id = receipt_id.trim_end_matches(".bincode");
+) -> WorkReceiptInfo {
+    let receipt_id = base_id;
 
     let mut povw_log_id = None;
     let mut povw_job_number = None;
@@ -114,11 +113,11 @@ pub(crate) fn parse_work_receipt_list_entry(
         }
     }
 
-    Some(WorkReceiptInfo {
+    WorkReceiptInfo {
         key: receipt_id.to_string(),
         povw_log_id,
         povw_job_number,
-    })
+    }
 }
 
 pub struct ExtractApiKey(pub String);
@@ -666,20 +665,15 @@ async fn list_work_receipts(
         let povw_key = format!("{WORK_RECEIPTS_BUCKET_DIR}/{base_id}_povw.bincode");
         let has_povw_receipt = s3.object_exists(&povw_key).await.unwrap_or(false);
 
-        if let Some(info) = parse_work_receipt_list_entry(
-            &object_key,
-            WORK_RECEIPTS_BUCKET_DIR,
-            metadata_bytes.as_deref(),
-            has_povw_receipt,
-        ) {
-            tracing::debug!(
-                "Work receipt entry {}: povw_log_id={:?}, povw_job_number={:?}",
-                info.key,
-                info.povw_log_id,
-                info.povw_job_number
-            );
-            receipts.push(info);
-        }
+        let info =
+            parse_work_receipt_list_entry(base_id, metadata_bytes.as_deref(), has_povw_receipt);
+        tracing::debug!(
+            "Work receipt entry {}: povw_log_id={:?}, povw_job_number={:?}",
+            info.key,
+            info.povw_log_id,
+            info.povw_job_number
+        );
+        receipts.push(info);
     }
 
     tracing::info!("Listed {} work receipts from bucket", receipts.len());
@@ -733,7 +727,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::{parse_work_receipt_list_entry, rewrite_s3_url, work_receipt_base_id_from_key};
-    use workflow_common::s3::WORK_RECEIPTS_BUCKET_DIR;
+    use workflow_common::s3::WORK_RECEIPTS_BUCKET_DIR; // used by work_receipt_base_id_from_key tests
 
     fn base_url(s: &str) -> url::Url {
         url::Url::parse(s).expect("test base URL must be valid")
@@ -787,14 +781,7 @@ mod tests {
     #[test]
     fn povw_metadata_json_populates_ids() {
         let meta = r#"{"povw_log_id":"log1","povw_job_number":"42"}"#;
-        let key = format!("{WORK_RECEIPTS_BUCKET_DIR}/rid.bincode");
-        let info = parse_work_receipt_list_entry(
-            &key,
-            WORK_RECEIPTS_BUCKET_DIR,
-            Some(meta.as_bytes()),
-            false,
-        )
-        .expect("entry");
+        let info = parse_work_receipt_list_entry("rid", Some(meta.as_bytes()), false);
         assert_eq!(info.key, "rid");
         assert_eq!(info.povw_log_id.as_deref(), Some("log1"));
         assert_eq!(info.povw_job_number.as_deref(), Some("42"));
@@ -802,9 +789,7 @@ mod tests {
 
     #[test]
     fn povw_no_metadata_but_povw_receipt_falls_back_to_receipt_id() {
-        let key = format!("{WORK_RECEIPTS_BUCKET_DIR}/rid.bincode");
-        let info = parse_work_receipt_list_entry(&key, WORK_RECEIPTS_BUCKET_DIR, None, true)
-            .expect("entry");
+        let info = parse_work_receipt_list_entry("rid", None, true);
         assert_eq!(info.key, "rid");
         assert_eq!(info.povw_log_id.as_deref(), Some("rid"));
         assert_eq!(info.povw_job_number.as_deref(), Some("rid"));
@@ -812,46 +797,30 @@ mod tests {
 
     #[test]
     fn povw_no_metadata_no_povw_empty_optional_fields() {
-        let key = format!("{WORK_RECEIPTS_BUCKET_DIR}/rid.bincode");
-        let info = parse_work_receipt_list_entry(&key, WORK_RECEIPTS_BUCKET_DIR, None, false)
-            .expect("entry");
+        let info = parse_work_receipt_list_entry("rid", None, false);
         assert_eq!(info.key, "rid");
         assert!(info.povw_log_id.is_none());
         assert!(info.povw_job_number.is_none());
     }
 
+    // Key filtering (wrong prefix / suffix / sidecar) is validated by work_receipt_base_id_from_key.
     #[test]
-    fn povw_povw_sidecar_key_excluded() {
+    fn base_id_from_key_rejects_sidecar() {
         let key = format!("{WORK_RECEIPTS_BUCKET_DIR}/abc_povw.bincode");
         assert!(work_receipt_base_id_from_key(&key, WORK_RECEIPTS_BUCKET_DIR).is_none());
-        assert!(
-            parse_work_receipt_list_entry(&key, WORK_RECEIPTS_BUCKET_DIR, None, false).is_none()
-        );
     }
 
     #[test]
-    fn povw_wrong_prefix_skipped() {
+    fn base_id_from_key_rejects_wrong_prefix() {
         assert!(
             work_receipt_base_id_from_key("other_bucket/x.bincode", WORK_RECEIPTS_BUCKET_DIR)
                 .is_none()
         );
-        assert!(
-            parse_work_receipt_list_entry(
-                "other_bucket/x.bincode",
-                WORK_RECEIPTS_BUCKET_DIR,
-                None,
-                false
-            )
-            .is_none()
-        );
     }
 
     #[test]
-    fn povw_wrong_suffix_not_bincode_skipped() {
+    fn base_id_from_key_rejects_non_bincode_suffix() {
         let key = format!("{WORK_RECEIPTS_BUCKET_DIR}/not-a-receipt");
         assert!(work_receipt_base_id_from_key(&key, WORK_RECEIPTS_BUCKET_DIR).is_none());
-        assert!(
-            parse_work_receipt_list_entry(&key, WORK_RECEIPTS_BUCKET_DIR, None, false).is_none()
-        );
     }
 }

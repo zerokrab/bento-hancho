@@ -438,6 +438,9 @@ pub trait WorkerRegistryAPI: Send + Sync + 'static {
     async fn sync_metrics(&self, metrics: &Metrics);
 }
 
+// Blanket impl: delegates every trait method to the concrete inherent method.
+// If new methods are added to WorkerRegistry, keep their signatures compatible
+// with this trait to avoid a manual override here.
 #[async_trait]
 impl<B: BentoAPI> WorkerRegistryAPI for WorkerRegistry<B> {
     async fn register_worker(

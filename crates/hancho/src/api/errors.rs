@@ -90,7 +90,7 @@ impl IntoResponse for AppError {
             Self::ImgAlreadyExists(_)
             | Self::InputAlreadyExists(_)
             | Self::ReceiptAlreadyExists(_) => {
-                tracing::debug!("Api no-content ({code}): {self:?}");
+                tracing::debug!("Api 204 already-exists ({}): {self:?}", self.type_str());
             }
             _ => tracing::error!("Api error ({code}): {self}"),
         }

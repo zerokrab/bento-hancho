@@ -3,7 +3,7 @@ mod common;
 use crate::common::{setup_test, wait_for_request_status_change};
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
-use hancho::db::types::{BentoJobState, JobStatus};
+use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::test_helpers::init_worker_registry;

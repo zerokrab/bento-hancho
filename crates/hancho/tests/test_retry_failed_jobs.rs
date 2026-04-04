@@ -3,7 +3,6 @@ mod common;
 use crate::common::{setup_test, wait_for_request_status_change};
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
-use hancho::db::types::BentoUuid;
 use hancho::db::types::{BentoJobState, JobStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
@@ -114,6 +113,89 @@ async fn test_retry_failed_state_job() -> Result<()> {
             stats: None,
         }
     );
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_max_retries_fail_permanently() -> Result<()> {
+    let ctx = setup_test().await?;
+
+    init_worker_registry(1, &ctx.worker_registry).await?;
+
+    let job1_id = mock_uuid!(1);
+    let job2_id = mock_uuid!(2);
+    let job3_id = mock_uuid!(3);
+
+    let reqs = ProofReq {
+        img: "".to_string(),
+        input: "".to_string(),
+        assumptions: vec![],
+        execute_only: false,
+        exec_cycle_limit: None,
+    };
+
+    let bento = ctx
+        .worker_registry
+        .workers
+        .read()
+        .await
+        .get("worker1")
+        .unwrap()
+        .bento_client
+        .clone();
+    let worker_client = MockBentoClient::from_dyn_bento(&bento);
+
+    worker_client
+        .set_job_ids(vec![job1_id.clone(), job2_id.clone(), job3_id.clone()])
+        .await;
+
+    for job_id in [&job1_id, &job2_id, &job3_id] {
+        worker_client
+            .set_job_states(
+                job_id,
+                vec![Ok(BentoJobState::Running), Ok(BentoJobState::Failed)],
+            )
+            .await;
+        worker_client
+            .set_next_stark_job_status(
+                job_id,
+                SessionStatusRes {
+                    status: "FAILED".to_string(),
+                    error_msg: Some("worker error".to_string()),
+                    state: None,
+                    elapsed_time: None,
+                    receipt_url: None,
+                    stats: None,
+                },
+            )
+            .await;
+    }
+
+    let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
+
+    wait_for_request_status_change(&request_id, ctx.job_queue.clone()).await?;
+
+    let status = ctx.job_queue.get_request_status(&request_id).await?;
+
+    assert_eq!(
+        status,
+        JobStatus::Stark {
+            status: BentoJobState::Failed,
+            receipt_url: None,
+            error_msg: Some("worker error".to_string()),
+            state: None,
+            elapsed_time: None,
+            stats: None,
+        }
+    );
+
+    let jobs = ctx.db.get_worker_jobs_by_request_id(&request_id).await?;
+    assert_eq!(jobs.len(), 3);
+    assert!(jobs.iter().all(|j| j.state == BentoJobState::Failed));
+
+    let request = ctx.db.get_job_request(&request_id).await?;
+    assert_eq!(request.state, BentoJobState::Failed);
 
     Ok(())
 }

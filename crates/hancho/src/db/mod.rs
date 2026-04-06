@@ -221,7 +221,7 @@ impl HanchoSQLiteDB {
         let job_status =
             serde_json::to_string(&request.status).expect("Failed to serialize job status");
 
-        sqlx::query("INSERT INTO requests (id, user_id, state, created_at, last_updated, retries, proof_type, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        let res = sqlx::query("INSERT INTO requests (id, user_id, state, created_at, last_updated, retries, proof_type, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(&request.id)
             .bind(&request.user_id)
             .bind(request.state.to_string())
@@ -232,9 +232,15 @@ impl HanchoSQLiteDB {
             .bind(&job_params)
             .bind(&job_status)
             .execute(&self.pool)
-            .await?;
+            .await;
 
-        Ok(())
+        match res {
+            Ok(_) => Ok(()),
+            Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+                Err(HanchoDbErr::DuplicateJobRequestId(request.id.clone()))
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     pub async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr> {
@@ -432,6 +438,7 @@ impl HanchoSQLiteDB {
 
 #[cfg(test)]
 mod tests {
+    use super::errors::HanchoDbErr;
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::{
         BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus,
@@ -542,6 +549,25 @@ mod tests {
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
         assert_eq!(res.state, BentoJobState::Running);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_job_request_rejects_duplicate_request_id(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let request = create_job_request("duplicate-id");
+        db.insert_job_request(&request).await?;
+
+        let duplicate_err = db
+            .insert_job_request(&request)
+            .await
+            .expect_err("duplicate request ids should be rejected");
+        match duplicate_err {
+            HanchoDbErr::DuplicateJobRequestId(id) => assert_eq!(id, request.id),
+            other => panic!("expected DuplicateJobRequestId, got {other:?}"),
+        }
 
         Ok(())
     }

@@ -27,9 +27,6 @@ pub enum HanchoDbErr {
     #[error("Duplicate job id {0}")]
     DuplicateJobRequestId(JobRequestId),
 
-    #[error("Worker {0} already exists")]
-    WorkerAlreadyExists(String),
-
     #[error("Worker {0} not found")]
     WorkerNotFound(String),
 

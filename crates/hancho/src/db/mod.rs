@@ -221,7 +221,7 @@ impl HanchoSQLiteDB {
         let job_status =
             serde_json::to_string(&request.status).expect("Failed to serialize job status");
 
-        sqlx::query("INSERT INTO requests (id, user_id, state, created_at, last_updated, retries, proof_type, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        let res = sqlx::query("INSERT INTO requests (id, user_id, state, created_at, last_updated, retries, proof_type, params, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(&request.id)
             .bind(&request.user_id)
             .bind(request.state.to_string())
@@ -233,6 +233,10 @@ impl HanchoSQLiteDB {
             .bind(&job_status)
             .execute(&self.pool)
             .await?;
+
+        if res.rows_affected() == 0 {
+            return Err(HanchoDbErr::DuplicateJobRequestId(request.id.clone()));
+        }
 
         Ok(())
     }

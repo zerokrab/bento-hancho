@@ -9,7 +9,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-const TEST_TIMEOUT_SECS: u64 = 30;
+const TEST_TIMEOUT_SECS: u64 = 5;
 
 static INIT: Once = Once::new();
 
@@ -88,6 +88,9 @@ pub async fn wait_for_terminal_state(
 ) -> anyhow::Result<BentoJobState> {
     tokio::time::timeout(Duration::from_secs(TEST_TIMEOUT_SECS), async {
         loop {
+            // Register the notified() future BEFORE querying the DB so we cannot
+            // miss a wakeup that fires between the status check and the await.
+            let notified = completion.notified();
             let status = job_queue.get_request_status(request_id).await?;
             match status.status() {
                 BentoJobState::Succeeded | BentoJobState::Failed => {
@@ -95,7 +98,7 @@ pub async fn wait_for_terminal_state(
                 }
                 BentoJobState::Running => {}
             }
-            completion.notified().await;
+            notified.await;
         }
     })
     .await

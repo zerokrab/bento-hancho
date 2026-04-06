@@ -232,13 +232,15 @@ impl HanchoSQLiteDB {
             .bind(&job_params)
             .bind(&job_status)
             .execute(&self.pool)
-            .await?;
+            .await;
 
-        if res.rows_affected() == 0 {
-            return Err(HanchoDbErr::DuplicateJobRequestId(request.id.clone()));
+        match res {
+            Ok(_) => Ok(()),
+            Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+                Err(HanchoDbErr::DuplicateJobRequestId(request.id.clone()))
+            }
+            Err(err) => Err(err.into()),
         }
-
-        Ok(())
     }
 
     pub async fn get_job_request(&self, job_id: &JobRequestId) -> Result<JobRequest, HanchoDbErr> {

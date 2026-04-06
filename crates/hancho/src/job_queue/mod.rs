@@ -157,6 +157,28 @@ impl JobQueue {
 
         tracing::debug!("Started job queue monitor");
     }
+
+    /// Test-only variant of `start_monitor` that calls `notify.notify_waiters()` after
+    /// each message is fully processed (i.e. after the DB write has committed).
+    /// This allows integration tests to block on `Notify` instead of polling, without
+    /// the notify/DB ordering race that arises from intercepting the channel externally.
+    #[doc(hidden)]
+    pub fn start_monitor_with_notify(
+        self: Arc<Self>,
+        mut queue_rx: Receiver<JobQueueMsg>,
+        notify: Arc<tokio::sync::Notify>,
+    ) {
+        let db = self.db.clone();
+        let registry_tx = self.registry_tx.clone();
+        let max_retries = self.max_retries;
+
+        spawn(async move {
+            while let Some(update) = queue_rx.recv().await {
+                handle_worker_update(&update, db.clone(), registry_tx.clone(), max_retries).await;
+                notify.notify_waiters();
+            }
+        });
+    }
 }
 
 #[cfg(test)]

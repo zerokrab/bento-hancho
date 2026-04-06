@@ -353,7 +353,7 @@ impl WorkerRegistry {
     ) -> Result<Option<WorkerInfo>, WorkerRegistryErr> {
         let cfg = match self.db.get_worker_config(id).await {
             Ok(c) => c,
-            Err(HanchoDbErr::SqlErr(sqlx::Error::RowNotFound)) => return Ok(None),
+            Err(HanchoDbErr::WorkerNotFound(_)) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
         let state = self.db.get_worker_state(id).await?;

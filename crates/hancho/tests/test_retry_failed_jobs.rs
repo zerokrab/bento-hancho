@@ -29,15 +29,9 @@ async fn test_retry_failed_state_job() -> Result<()> {
         exec_cycle_limit: None,
     };
 
-    let worker1_client = MockBentoClient::from_dyn_bento(
-        &ctx.worker_registry
-            .workers
-            .read()
-            .await
-            .get("worker1")
-            .unwrap()
-            .bento_client,
-    );
+    let workers = &ctx.worker_registry.workers.read().await;
+    let worker1_client =
+        MockBentoClient::from_dyn_bento(&workers.get("worker1").unwrap().bento_client);
 
     worker1_client.set_job_ids(vec![job1_id.clone()]).await;
     worker1_client
@@ -61,15 +55,9 @@ async fn test_retry_failed_state_job() -> Result<()> {
         )
         .await;
 
-    let worker2_client = MockBentoClient::from_dyn_bento(
-        &ctx.worker_registry
-            .workers
-            .read()
-            .await
-            .get("worker2")
-            .unwrap()
-            .bento_client,
-    );
+    let workers = &ctx.worker_registry.workers.read().await;
+    let worker2_client =
+        MockBentoClient::from_dyn_bento(&workers.get("worker2").unwrap().bento_client);
 
     worker2_client.set_job_ids(vec![job2_id.clone()]).await;
     worker2_client
@@ -134,15 +122,9 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
 
-    let worker1_client = MockBentoClient::from_dyn_bento(
-        &ctx.worker_registry
-            .workers
-            .read()
-            .await
-            .get(&worker1_id)
-            .unwrap()
-            .bento_client,
-    );
+    let workers = &ctx.worker_registry.workers.read().await;
+    let worker1_client =
+        MockBentoClient::from_dyn_bento(&workers.get(&worker1_id).unwrap().bento_client);
     worker1_client.set_job_ids(vec![job1_id.clone()]).await;
     worker1_client
         .set_job_states(
@@ -153,16 +135,9 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
             ],
         )
         .await;
-
-    let worker2_client = MockBentoClient::from_dyn_bento(
-        &ctx.worker_registry
-            .workers
-            .read()
-            .await
-            .get(&worker2_id)
-            .unwrap()
-            .bento_client,
-    );
+    let workers = &ctx.worker_registry.workers.read().await;
+    let worker2_client =
+        MockBentoClient::from_dyn_bento(&workers.get(&worker2_id).unwrap().bento_client);
     worker2_client.set_job_ids(vec![job2_id.clone()]).await;
     worker2_client
         .set_job_states(
@@ -229,15 +204,9 @@ async fn test_retry_on_job_timeout() -> Result<()> {
         exec_cycle_limit: None,
     };
 
-    let worker_client = MockBentoClient::from_dyn_bento(
-        &ctx.worker_registry
-            .workers
-            .read()
-            .await
-            .get(&worker1_id)
-            .unwrap()
-            .bento_client,
-    );
+    let workers = &ctx.worker_registry.workers.read().await;
+    let worker_client =
+        MockBentoClient::from_dyn_bento(&workers.get(&worker1_id).unwrap().bento_client);
 
     worker_client
         .set_job_ids(vec![job1_id.clone(), job2_id.clone(), job3_id.clone()])

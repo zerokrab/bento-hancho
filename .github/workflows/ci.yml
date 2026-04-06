@@ -10,6 +10,7 @@ on:
       - 'Dockerfile'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '.github/workflows/ci.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -43,6 +44,29 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-
       - name: Run tests
         run: cargo test --verbose --lib --bins
+  integration-test:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-integration-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-integration-
+      - name: Run integration tests
+        run: cargo test --verbose --tests
   fmt:
     name: Format
     runs-on: ubuntu-latest
@@ -63,7 +87,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    needs: [test]
+    needs: [test, integration-test]
     steps:
       - uses: actions/checkout@v5
 

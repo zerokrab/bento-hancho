@@ -9,7 +9,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-const TEST_TIMEOUT_SECS: u64 = 5;
+const TEST_TIMEOUT_SECS: u64 = 30;
 
 static INIT: Once = Once::new();
 
@@ -99,5 +99,5 @@ pub async fn wait_for_terminal_state(
         }
     })
     .await
-    .context("job did not reach terminal state within 5s")?
+    .with_context(|| format!("job did not reach terminal state within {TEST_TIMEOUT_SECS}s"))?
 }

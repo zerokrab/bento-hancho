@@ -95,6 +95,31 @@ impl AppState {
             s3_external_url,
         }))
     }
+    #[cfg(test)]
+    pub(crate) async fn new_for_test(
+        job_queue: Arc<JobQueue>,
+        worker_registry: Arc<WorkerRegistry>,
+        metrics: Arc<Metrics>,
+    ) -> Arc<Self> {
+        // S3 client is not connected in test mode; S3 handler paths are covered by integration tests.
+        let s3_client = S3Client::from_minio(
+            "http://127.0.0.1:9",
+            "hancho-test-bucket",
+            "test-access-key",
+            "test-secret-key",
+            "us-west-2",
+        )
+        .await
+        .expect("failed to construct dummy S3 client for unit tests");
+
+        Arc::new(Self {
+            s3_client,
+            job_queue,
+            worker_registry,
+            metrics,
+            s3_external_url: None,
+        })
+    }
 }
 
 pub async fn run(

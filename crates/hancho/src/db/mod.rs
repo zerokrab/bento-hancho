@@ -452,6 +452,7 @@ mod tests {
     use sqlx::SqlitePool;
     use std::str::FromStr;
     use std::sync::Arc;
+    use workflow_common::CompressType;
 
     fn create_job_request(id: &str) -> JobRequest {
         JobRequest {
@@ -537,7 +538,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn insert_and_get_job_request(pool: SqlitePool) -> Result<()> {
+    async fn insert_and_get_stark_job_request(pool: SqlitePool) -> Result<()> {
         let db = HanchoSQLiteDB::from(&pool)?;
 
         let (_, _) = init_worker_db(1, &db).await?;
@@ -549,6 +550,41 @@ mod tests {
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
         assert_eq!(res.state, BentoJobState::Running);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_and_get_snark_job_request(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let (_, _) = init_worker_db(1, &db).await?;
+
+        let job = JobRequest {
+            id: "snark_job1".to_string(),
+            user_id: "".to_string(),
+            state: BentoJobState::Running,
+            created_at: Utc::now(),
+            last_updated: None,
+            retries: 0,
+            proof_type: ProofType::Snark,
+            params: JobParams::Snark {
+                session_id: "test-session".to_string(),
+                compression: CompressType::Groth16,
+            },
+            status: JobStatus::Snark {
+                status: BentoJobState::Running,
+                output: None,
+                error_msg: None,
+            },
+        };
+
+        db.insert_job_request(&job).await?;
+
+        let res = db.get_job_request(&job.id).await?;
+        assert_eq!(res.proof_type, ProofType::Snark);
+        assert_eq!(res.params, job.params);
+        assert_eq!(res.status, job.status);
 
         Ok(())
     }

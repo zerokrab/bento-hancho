@@ -436,6 +436,7 @@ impl HanchoSQLiteDB {
 
 #[cfg(test)]
 mod tests {
+    use super::errors::HanchoDbErr;
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::{
         BentoJobState, BentoUuid, ExecStats, JobParams, JobRequest, JobRequestId, JobStatus,
@@ -546,6 +547,25 @@ mod tests {
         let res = db.get_job_request(&job1.id).await?;
         assert_eq!(res, job1);
         assert_eq!(res.state, BentoJobState::Running);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn insert_job_request_rejects_duplicate_request_id(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        let request = create_job_request("duplicate-id");
+        db.insert_job_request(&request).await?;
+
+        let duplicate_err = db
+            .insert_job_request(&request)
+            .await
+            .expect_err("duplicate request ids should be rejected");
+        match duplicate_err {
+            HanchoDbErr::DuplicateJobRequestId(id) => assert_eq!(id, request.id),
+            other => panic!("expected DuplicateJobRequestId, got {other:?}"),
+        }
 
         Ok(())
     }

@@ -34,3 +34,7 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter", "json"] }
 url = "2"
 uuid = { version = "1.7", features = ["v4", "serde"] }
 workflow-common = { git = "https://github.com/boundless-xyz/boundless", tag = "v1.2.2" }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

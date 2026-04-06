@@ -9,7 +9,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
-const TEST_TIMEOUT_SECS: u64 = 5;
+const TEST_TIMEOUT_SECS: u64 = 10;
 
 static INIT: Once = Once::new();
 

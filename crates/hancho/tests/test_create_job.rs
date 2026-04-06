@@ -25,31 +25,32 @@ async fn test_create_stark_job() -> Result<()> {
 
     let job_id: BentoUuid = mock_uuid!(1);
 
-    let workers = ctx.worker_registry.workers.read().await;
-    let worker_client =
-        MockBentoClient::from_dyn_bento(&workers.get("worker1").unwrap().bento_client);
-
-    worker_client.set_job_ids(vec![job_id.clone()]).await;
-    worker_client
-        .set_job_states(
-            &job_id,
-            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
-        )
-        .await;
-    worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
-    worker_client
-        .set_next_stark_job_status(
-            &job_id,
-            SessionStatusRes {
-                status: "SUCCEEDED".to_string(),
-                error_msg: None,
-                state: None,
-                elapsed_time: Some(100.0),
-                receipt_url: Some("http://receipt".to_string()),
-                stats: None,
-            },
-        )
-        .await;
+    {
+        let binding = ctx.worker_registry.workers.read().await;
+        let worker_client =
+            MockBentoClient::from_dyn_bento(&binding.get("worker1").unwrap().bento_client);
+        worker_client.set_job_ids(vec![job_id.clone()]).await;
+        worker_client
+            .set_job_states(
+                &job_id,
+                vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+            )
+            .await;
+        worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
+        worker_client
+            .set_next_stark_job_status(
+                &job_id,
+                SessionStatusRes {
+                    status: "SUCCEEDED".to_string(),
+                    error_msg: None,
+                    state: None,
+                    elapsed_time: Some(100.0),
+                    receipt_url: Some("http://receipt".to_string()),
+                    stats: None,
+                },
+            )
+            .await;
+    } // read guard dropped here before job dispatch
 
     let request_id = ctx.job_queue.create_stark_request(&reqs, "").await?;
 
@@ -81,55 +82,54 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
     let job1_id = mock_uuid!(1);
     let job2_id = mock_uuid!(2);
 
-    let workers = ctx.worker_registry.workers.read().await;
-    let worker_client =
-        MockBentoClient::from_dyn_bento(&workers.get("worker1").unwrap().bento_client);
-
-    worker_client
-        .set_job_ids(vec![job1_id.clone(), job2_id.clone()])
-        .await;
-
-    worker_client
-        .set_job_states(
-            &job1_id,
-            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
-        )
-        .await;
-    worker_client.set_next_exec_stats(&job1_id, 100, 1000).await;
-    worker_client
-        .set_next_stark_job_status(
-            &job1_id,
-            SessionStatusRes {
-                status: "SUCCEEDED".to_string(),
-                error_msg: None,
-                state: None,
-                elapsed_time: Some(100.0),
-                receipt_url: Some("http://receipt".to_string()),
-                stats: None,
-            },
-        )
-        .await;
-
-    worker_client
-        .set_job_states(
-            &job2_id,
-            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
-        )
-        .await;
-    worker_client.set_next_exec_stats(&job2_id, 100, 1000).await;
-    worker_client
-        .set_next_stark_job_status(
-            &job2_id,
-            SessionStatusRes {
-                status: "SUCCEEDED".to_string(),
-                error_msg: None,
-                state: None,
-                elapsed_time: Some(100.0),
-                receipt_url: Some("http://receipt".to_string()),
-                stats: None,
-            },
-        )
-        .await;
+    {
+        let binding = ctx.worker_registry.workers.read().await;
+        let worker_client =
+            MockBentoClient::from_dyn_bento(&binding.get("worker1").unwrap().bento_client);
+        worker_client
+            .set_job_ids(vec![job1_id.clone(), job2_id.clone()])
+            .await;
+        worker_client
+            .set_job_states(
+                &job1_id,
+                vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+            )
+            .await;
+        worker_client.set_next_exec_stats(&job1_id, 100, 1000).await;
+        worker_client
+            .set_next_stark_job_status(
+                &job1_id,
+                SessionStatusRes {
+                    status: "SUCCEEDED".to_string(),
+                    error_msg: None,
+                    state: None,
+                    elapsed_time: Some(100.0),
+                    receipt_url: Some("http://receipt".to_string()),
+                    stats: None,
+                },
+            )
+            .await;
+        worker_client
+            .set_job_states(
+                &job2_id,
+                vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+            )
+            .await;
+        worker_client.set_next_exec_stats(&job2_id, 100, 1000).await;
+        worker_client
+            .set_next_stark_job_status(
+                &job2_id,
+                SessionStatusRes {
+                    status: "SUCCEEDED".to_string(),
+                    error_msg: None,
+                    state: None,
+                    elapsed_time: Some(100.0),
+                    receipt_url: Some("http://receipt".to_string()),
+                    stats: None,
+                },
+            )
+            .await;
+    } // read guard dropped before job dispatch
 
     // Initial job, exec only
     let reqs = ProofReq {
@@ -199,28 +199,29 @@ async fn test_create_snark_job() -> Result<()> {
 
     let job_id = mock_uuid!(1);
 
-    let workers = ctx.worker_registry.workers.read().await;
-    let worker_client =
-        MockBentoClient::from_dyn_bento(&workers.get("worker1").unwrap().bento_client);
-
-    worker_client.set_job_ids(vec![job_id.clone()]).await;
-    worker_client
-        .set_job_states(
-            &job_id,
-            vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
-        )
-        .await;
-    worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
-    worker_client
-        .set_next_snark_job_status(
-            &job_id,
-            SnarkStatusRes {
-                status: "SUCCEEDED".to_string(),
-                output: Some("http://receipt".to_string()),
-                error_msg: None,
-            },
-        )
-        .await;
+    {
+        let binding = ctx.worker_registry.workers.read().await;
+        let worker_client =
+            MockBentoClient::from_dyn_bento(&binding.get("worker1").unwrap().bento_client);
+        worker_client.set_job_ids(vec![job_id.clone()]).await;
+        worker_client
+            .set_job_states(
+                &job_id,
+                vec![Ok(BentoJobState::Running), Ok(BentoJobState::Succeeded)],
+            )
+            .await;
+        worker_client.set_next_exec_stats(&job_id, 100, 1000).await;
+        worker_client
+            .set_next_snark_job_status(
+                &job_id,
+                SnarkStatusRes {
+                    status: "SUCCEEDED".to_string(),
+                    output: Some("http://receipt".to_string()),
+                    error_msg: None,
+                },
+            )
+            .await;
+    } // read guard dropped before job dispatch
 
     let reqs = SnarkReq {
         session_id: "some_uuid".to_string(),

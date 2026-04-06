@@ -2,8 +2,8 @@ mod worker_updates;
 
 use crate::db::HanchoSQLiteDB;
 use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
-pub(crate) use crate::job_queue::worker_updates::JobQueueMsg;
-use crate::job_queue::worker_updates::handle_worker_update;
+pub use crate::job_queue::worker_updates::JobQueueMsg;
+pub use crate::job_queue::worker_updates::handle_worker_update;
 use crate::metrics::Metrics;
 use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};

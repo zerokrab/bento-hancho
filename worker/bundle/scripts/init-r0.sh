@@ -10,7 +10,7 @@ set -eu
 
 STORAGE_PATH=/storage
 
-BENTO_BINARY_URL=${BENTO_BINARY_URL:-https://github.com/boundless-xyz/boundless/releases/download/bento-v1.2.0/bento-bundle-linux-amd64.tar.gz}
+BENTO_BINARY_URL=${BENTO_BINARY_URL:-https://github.com/boundless-xyz/boundless/releases/download/bento-v1.4.0/bento-bundle-linux-amd64.tar.gz}
 GROTH16_ARTIFACTS_URL=${GROTH16_ARTIFACTS_URL:-https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/groth16_artifacts.tar.zst}
 BLAKE3_ARTIFACTS_URL=${BLAKE3_ARTIFACTS_URL:-https://staging-signal-artifacts.beboundless.xyz/v3/proving/blake3_groth16_artifacts.tar.xz}
 

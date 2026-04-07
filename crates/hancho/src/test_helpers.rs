@@ -11,6 +11,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 use tokio::sync::mpsc::Receiver;
 use uuid::Uuid;
+use workflow_common::CompressType;
 
 static INIT: Once = Once::new();
 
@@ -54,6 +55,18 @@ pub async fn init_worker_registry(
 }
 
 pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {
+    init_stark_job_request(id, "", "", false, db).await
+}
+
+/// Insert a Stark job request with explicit `image_id`, `input_id`, and
+/// `exec_only` flag. All other fields are fixed test defaults.
+pub async fn init_stark_job_request(
+    id: &str,
+    image_id: &str,
+    input_id: &str,
+    exec_only: bool,
+    db: Arc<HanchoSQLiteDB>,
+) -> Result<JobRequest> {
     let request = JobRequest {
         id: id.to_string(),
         user_id: String::new(),
@@ -63,10 +76,10 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
         retries: 0,
         proof_type: ProofType::Stark,
         params: JobParams::Stark {
-            image_id: String::new(),
-            input_id: String::new(),
+            image_id: image_id.to_string(),
+            input_id: input_id.to_string(),
             assumptions: Json::default(),
-            exec_only: false,
+            exec_only,
             exec_cycle_limit: None,
         },
         status: JobStatus::Stark {
@@ -76,6 +89,37 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
             state: None,
             elapsed_time: None,
             stats: None,
+        },
+    };
+
+    db.insert_job_request(&request).await?;
+
+    Ok(request)
+}
+
+/// Insert a Snark job request. All other fields are fixed test defaults.
+pub async fn init_snark_job_request(
+    id: &str,
+    session_id: &str,
+    compression: CompressType,
+    db: Arc<HanchoSQLiteDB>,
+) -> Result<JobRequest> {
+    let request = JobRequest {
+        id: id.to_string(),
+        user_id: String::new(),
+        state: BentoJobState::Running,
+        created_at: DateTime::default(),
+        last_updated: None,
+        retries: 0,
+        proof_type: ProofType::Snark,
+        params: JobParams::Snark {
+            session_id: session_id.to_string(),
+            compression,
+        },
+        status: JobStatus::Snark {
+            status: BentoJobState::Running,
+            output: None,
+            error_msg: None,
         },
     };
 
@@ -122,6 +166,10 @@ pub mod bento_api_mock {
         snark_statuses: Mutex<HashMap<BentoUuid, VecDeque<SnarkStatusRes>>>,
         taskdb_job_states: Mutex<HashMap<BentoUuid, VecDeque<Result<BentoJobState, WorkerErr>>>>,
         taskdb_exec_stats: Mutex<HashMap<BentoUuid, VecDeque<ExecutorResp>>>,
+        /// When `Some`, `ping()` returns this error instead of `Ok(())`.
+        ping_error: Mutex<Option<WorkerErr>>,
+        /// When `Some`, `create_stark_job` / `create_snark_job` return this error.
+        create_job_error: Mutex<Option<WorkerErr>>,
     }
 
     impl MockBentoClient {
@@ -191,6 +239,16 @@ pub mod bento_api_mock {
             map.insert(job_id.clone(), VecDeque::from(states));
         }
 
+        /// Make the next `ping()` call return `Err(err)`.
+        pub async fn set_ping_error(&self, err: WorkerErr) {
+            *self.ping_error.lock().await = Some(err);
+        }
+
+        /// Make `create_stark_job` / `create_snark_job` return `Err(err)`.
+        pub async fn set_create_job_error(&self, err: WorkerErr) {
+            *self.create_job_error.lock().await = Some(err);
+        }
+
         pub async fn set_next_exec_stats(&self, job_id: &BentoUuid, segments: u64, cycles: u64) {
             let mut map = self.taskdb_exec_stats.lock().await;
 
@@ -241,6 +299,8 @@ pub mod bento_api_mock {
                 snark_statuses: Mutex::new(HashMap::new()),
                 taskdb_job_states: Mutex::new(HashMap::new()),
                 taskdb_exec_stats: Mutex::new(HashMap::new()),
+                ping_error: Mutex::new(None),
+                create_job_error: Mutex::new(None),
             })
         }
 
@@ -249,6 +309,9 @@ pub mod bento_api_mock {
             _user_id: &str,
             _reqs: &ProofReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.create_job_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             match ids.is_empty() {
                 true => Ok(Uuid::new_v4().to_string()),
@@ -262,6 +325,9 @@ pub mod bento_api_mock {
             _compression: CompressType,
             _reqs: &SnarkReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.create_job_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             if ids.is_empty() {
                 Ok(Uuid::new_v4().to_string())
@@ -319,6 +385,9 @@ pub mod bento_api_mock {
         }
 
         async fn ping(&self) -> Result<(), WorkerErr> {
+            if let Some(err) = self.ping_error.lock().await.take() {
+                return Err(err);
+            }
             Ok(())
         }
     }

@@ -399,15 +399,19 @@ fn compute_expected_completion(
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
-    use crate::db::types::{BentoJobState, BentoUuid, JobStatus};
+    use crate::db::types::{BentoJobState, BentoUuid, ExecStats, JobStatus};
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
-    use crate::test_helpers::{init_job_request, init_logger, init_worker_job};
+    use crate::test_helpers::{
+        init_job_request, init_logger, init_snark_job_request, init_stark_job_request,
+        init_worker_job,
+    };
     use crate::worker::api::BentoAPI;
     use bonsai_sdk::responses::SessionStatusRes;
     use sqlx::SqlitePool;
     use taskdb::SqlxError;
     use tokio::sync::mpsc::Receiver;
+    use workflow_common::CompressType;
 
     async fn init_worker_db(db: Arc<HanchoSQLiteDB>, tx: Sender<JobQueueMsg>) -> Result<Worker> {
         let id = WorkerId::from("worker1");
@@ -684,6 +688,233 @@ mod tests {
         let update = rx.recv().await.unwrap();
 
         assert_eq!(update, JobQueueMsg::WorkerOffline(worker.id.clone()));
+
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Worker::run_job tests
+    // -----------------------------------------------------------------------
+
+    #[sqlx::test]
+    async fn run_job_stark_exec_only_sets_no_expected_by(pool: SqlitePool) -> Result<()> {
+        let (db, _, _, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let request = init_stark_job_request("request1", "img1", "inp1", true, db.clone()).await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api.set_next_job_id(&job_id).await;
+
+        worker.run_job(&request.id).await?;
+
+        let worker_job = db.get_worker_job(&job_id).await?;
+        assert_eq!(
+            worker_job.expected_by, None,
+            "exec_only jobs must not have an expected_by"
+        );
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn run_job_stark_with_exec_stats_sets_expected_by(pool: SqlitePool) -> Result<()> {
+        let (db, _, _, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let image_id = "img1".to_string();
+        let input_id = "inp1".to_string();
+
+        // Pre-seed exec stats so expected_by will be computed.
+        db.insert_exec_stats(&ExecStats {
+            image_id: image_id.clone(),
+            input_id: input_id.clone(),
+            cycle_count: 1_000,
+            segments: 1,
+            total_cycles: 1_000,
+        })
+        .await?;
+
+        let request =
+            init_stark_job_request("request1", &image_id, &input_id, false, db.clone()).await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api.set_next_job_id(&job_id).await;
+
+        worker.run_job(&request.id).await?;
+
+        let worker_job = db.get_worker_job(&job_id).await?;
+        assert!(
+            worker_job.expected_by.is_some(),
+            "job with exec stats must have an expected_by"
+        );
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn run_job_stark_no_exec_stats_sets_no_expected_by(pool: SqlitePool) -> Result<()> {
+        let (db, _, _, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let request = init_stark_job_request(
+            "request1",
+            "img-no-stats",
+            "inp-no-stats",
+            false,
+            db.clone(),
+        )
+        .await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api.set_next_job_id(&job_id).await;
+
+        worker.run_job(&request.id).await?;
+
+        let worker_job = db.get_worker_job(&job_id).await?;
+        assert_eq!(
+            worker_job.expected_by, None,
+            "job without exec stats must not have an expected_by"
+        );
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn run_job_snark_creates_job_with_no_expected_by(pool: SqlitePool) -> Result<()> {
+        let (db, _, _, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let request =
+            init_snark_job_request("request1", "session1", CompressType::Groth16, db.clone())
+                .await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api.set_next_job_id(&job_id).await;
+
+        worker.run_job(&request.id).await?;
+
+        let worker_job = db.get_worker_job(&job_id).await?;
+        assert_eq!(
+            worker_job.expected_by, None,
+            "snark jobs must not have an expected_by"
+        );
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn run_job_propagates_api_error(pool: SqlitePool) -> Result<()> {
+        let (db, _, _, worker) = init_test(pool).await?;
+
+        let request = init_stark_job_request("request1", "img1", "inp1", false, db.clone()).await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api
+            .set_create_job_error(WorkerErr::BentoApiConnectionFailed)
+            .await;
+
+        match worker.run_job(&request.id).await {
+            Err(WorkerErr::BentoApiConnectionFailed) => {}
+            Err(e) => panic!("expected BentoApiConnectionFailed, got: {e}"),
+            Ok(_) => panic!("expected run_job to fail with API error"),
+        }
+
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Worker::new failure paths
+    // -----------------------------------------------------------------------
+
+    #[sqlx::test]
+    async fn worker_new_ping_failed_returns_error(pool: SqlitePool) -> Result<()> {
+        init_logger();
+
+        let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
+        let (tx, _rx) = tokio::sync::mpsc::channel(10);
+        let id = WorkerId::from("worker-ping-fail");
+        let cfg = WorkerConfig {
+            api_url: String::new(),
+            taskdb_url: String::new(),
+            max_cycles: 1000,
+        };
+
+        let mock = MockBentoClient::new(&id, &cfg.taskdb_url, &cfg.api_url, None).await?;
+        mock.set_ping_error(WorkerErr::BentoApiConnectionFailed)
+            .await;
+
+        let bento_client: Arc<dyn BentoAPI> = Arc::new(mock);
+
+        match Worker::new(&id, &cfg, db, tx, None, 2.0, bento_client).await {
+            Err(WorkerErr::BentoApiConnectionFailed) => {}
+            Err(e) => panic!("expected BentoApiConnectionFailed from ping, got: {e}"),
+            Ok(_) => panic!("Worker::new must fail when ping fails"),
+        }
+
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // refresh_job error arm tests
+    // -----------------------------------------------------------------------
+
+    #[sqlx::test]
+    async fn refresh_job_bento_api_connection_failed_sends_worker_offline(
+        pool: SqlitePool,
+    ) -> Result<()> {
+        let (db, _, mut rx, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let request = init_job_request("request1", db.clone()).await?;
+        init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api
+            .set_next_job_state(&job_id, Err(WorkerErr::BentoApiConnectionFailed))
+            .await;
+
+        worker.clone().refresh_jobs().await?;
+
+        let update = rx.recv().await.unwrap();
+        assert_eq!(update, JobQueueMsg::WorkerOffline(worker.id.clone()));
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn refresh_job_internal_err_marks_job_failed_and_sends_job_failed(
+        pool: SqlitePool,
+    ) -> Result<()> {
+        let (db, _, mut rx, worker) = init_test(pool).await?;
+        let job_id: BentoUuid = mock_uuid!(1);
+
+        let request = init_job_request("request1", db.clone()).await?;
+        init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
+
+        let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
+        bento_api
+            .set_next_job_state(
+                &job_id,
+                Err(WorkerErr::InternalErr(anyhow::anyhow!("synthetic error"))),
+            )
+            .await;
+
+        worker.clone().refresh_jobs().await?;
+
+        let update = rx.recv().await.unwrap();
+        assert_eq!(
+            update,
+            JobQueueMsg::JobFailed(request.id.clone(), None),
+            "InternalErr arm must send JobFailed with no status"
+        );
+
+        // DB state must reflect Failed.
+        let jobs = db.get_running_worker_jobs(&worker.id).await?;
+        assert!(
+            jobs.is_empty(),
+            "job must be marked Failed and no longer running"
+        );
 
         Ok(())
     }

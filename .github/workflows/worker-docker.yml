@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE_NAME: mintybasil/hancho-worker
+  IMAGE_NAME: zerokrab/bento-hancho-worker
   GOST_VERSION: "3.2.6"
 
 jobs:

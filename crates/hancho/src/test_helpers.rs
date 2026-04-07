@@ -11,6 +11,7 @@ use std::sync::{Arc, Once};
 use std::time::Duration;
 use tokio::sync::mpsc::Receiver;
 use uuid::Uuid;
+use workflow_common::CompressType;
 
 static INIT: Once = Once::new();
 
@@ -54,6 +55,18 @@ pub async fn init_worker_registry(
 }
 
 pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {
+    init_stark_job_request(id, "", "", false, db).await
+}
+
+/// Insert a Stark job request with explicit `image_id`, `input_id`, and
+/// `exec_only` flag. All other fields are fixed test defaults.
+pub async fn init_stark_job_request(
+    id: &str,
+    image_id: &str,
+    input_id: &str,
+    exec_only: bool,
+    db: Arc<HanchoSQLiteDB>,
+) -> Result<JobRequest> {
     let request = JobRequest {
         id: id.to_string(),
         user_id: String::new(),
@@ -63,10 +76,10 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
         retries: 0,
         proof_type: ProofType::Stark,
         params: JobParams::Stark {
-            image_id: String::new(),
-            input_id: String::new(),
+            image_id: image_id.to_string(),
+            input_id: input_id.to_string(),
             assumptions: Json::default(),
-            exec_only: false,
+            exec_only,
             exec_cycle_limit: None,
         },
         status: JobStatus::Stark {
@@ -76,6 +89,37 @@ pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRe
             state: None,
             elapsed_time: None,
             stats: None,
+        },
+    };
+
+    db.insert_job_request(&request).await?;
+
+    Ok(request)
+}
+
+/// Insert a Snark job request. All other fields are fixed test defaults.
+pub async fn init_snark_job_request(
+    id: &str,
+    session_id: &str,
+    compression: CompressType,
+    db: Arc<HanchoSQLiteDB>,
+) -> Result<JobRequest> {
+    let request = JobRequest {
+        id: id.to_string(),
+        user_id: String::new(),
+        state: BentoJobState::Running,
+        created_at: DateTime::default(),
+        last_updated: None,
+        retries: 0,
+        proof_type: ProofType::Snark,
+        params: JobParams::Snark {
+            session_id: session_id.to_string(),
+            compression,
+        },
+        status: JobStatus::Snark {
+            status: BentoJobState::Running,
+            output: None,
+            error_msg: None,
         },
     };
 

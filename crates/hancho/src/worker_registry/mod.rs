@@ -372,6 +372,16 @@ impl WorkerRegistry {
         }))
     }
 
+    /// Thin test shim — exposes the private `allocate_job` for unit tests without
+    /// changing its visibility in production builds.
+    #[cfg(test)]
+    pub(crate) async fn allocate_job_for_test(
+        &self,
+        request_id: &JobRequestId,
+    ) -> Result<(), WorkerRegistryErr> {
+        self.allocate_job(request_id).await
+    }
+
     async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
         if self.workers.read().await.is_empty() {
             return Err(WorkerRegistryErr::NoWorkersOnline);
@@ -442,9 +452,13 @@ mod tests {
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::BentoUuid;
     use crate::mock_uuid;
-    use crate::test_helpers::bento_api_mock::MockBentoApiFactory;
-    use crate::test_helpers::{init_job_request, init_worker_job, init_worker_registry};
+    use crate::test_helpers::bento_api_mock::{MockBentoApiFactory, MockBentoClient};
+    use crate::test_helpers::{
+        init_job_request, init_worker_db, init_worker_job, init_worker_registry,
+    };
+    use crate::worker::errors::WorkerErr;
     use anyhow::Result;
+    use bonsai_sdk::SdkErr;
     use sqlx::SqlitePool;
     use std::time::Duration;
     use tokio::sync::mpsc;
@@ -591,6 +605,386 @@ mod tests {
             .select_available_worker(vec![worker1_id.clone(), worker2_id.clone()])
             .await?;
         assert_eq!(res, worker2_id);
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // Helper: build a fresh empty registry from a pool.
+    // ---------------------------------------------------------------------------
+    async fn make_registry(pool: &SqlitePool) -> Result<(WorkerRegistry, Arc<HanchoSQLiteDB>)> {
+        let db = Arc::new(HanchoSQLiteDB::from(pool)?);
+        let (sender, _) = mpsc::channel(100);
+        let registry = WorkerRegistry::new(
+            db.clone(),
+            Duration::MAX.as_secs(),
+            2.0,
+            sender,
+            None,
+            Arc::new(MockBentoApiFactory),
+        )
+        .await?;
+        Ok((registry, db))
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::new — Offline workers are skipped on startup
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn new_skips_offline_workers_on_startup(pool: SqlitePool) -> Result<()> {
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        // Seed one Online and one Offline worker directly into the DB.
+        let (online_id, online_cfg) = init_worker_db(1, &db).await?;
+        let (offline_id, offline_cfg) = init_worker_db(2, &db).await?;
+        db.update_worker_state(&offline_id, WorkerState::Offline)
+            .await?;
+
+        let (sender, _) = mpsc::channel(100);
+        let registry = WorkerRegistry::new(
+            Arc::new(db),
+            Duration::MAX.as_secs(),
+            2.0,
+            sender,
+            None,
+            Arc::new(MockBentoApiFactory),
+        )
+        .await?;
+
+        let map = registry.workers.read().await;
+
+        // Online worker is loaded.
+        let w = map
+            .get(&online_id)
+            .expect("online worker must be in registry");
+        assert_eq!(*w.cfg.read().await, online_cfg);
+
+        // Offline worker is not loaded.
+        assert!(
+            !map.contains_key(&offline_id),
+            "offline worker must not be in registry; offline_cfg={:?}",
+            offline_cfg
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::new — Unreachable worker (ping fails) is removed from DB
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn new_removes_ping_failed_worker_from_db(pool: SqlitePool) -> Result<()> {
+        use crate::test_helpers::bento_api_mock::FailingBentoApiFactory;
+
+        let db = HanchoSQLiteDB::from(&pool)?;
+
+        // Seed two workers. worker1 pings fine; worker2 will fail.
+        let (good_id, _) = init_worker_db(1, &db).await?;
+        let (bad_id, _) = init_worker_db(2, &db).await?;
+
+        let (sender, _) = mpsc::channel(100);
+        let registry = WorkerRegistry::new(
+            Arc::new(db.clone()),
+            Duration::MAX.as_secs(),
+            2.0,
+            sender,
+            None,
+            // Factory that fails create_client for worker2.
+            Arc::new(FailingBentoApiFactory::fail_for_id(bad_id.clone())),
+        )
+        .await?;
+
+        // The good worker is in the in-memory map.
+        assert!(registry.workers.read().await.contains_key(&good_id));
+
+        // The failing worker was removed from DB (remove_worker called).
+        let configs = db.get_all_worker_configs().await?;
+        let ids: Vec<_> = configs.iter().map(|(id, _)| id.clone()).collect();
+        assert!(
+            !ids.contains(&bad_id),
+            "ping-failed worker must have been removed from DB"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::deregister_worker — nonexistent worker returns WorkerDoesNotExist
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn deregister_nonexistent_worker_returns_error(pool: SqlitePool) -> Result<()> {
+        let (registry, _) = make_registry(&pool).await?;
+
+        let err = registry
+            .deregister_worker(&WorkerId::from("ghost"))
+            .await
+            .expect_err("expected error for nonexistent worker");
+
+        match err {
+            WorkerRegistryErr::WorkerDoesNotExist(id) => {
+                assert_eq!(id, "ghost");
+            }
+            other => panic!("expected WorkerDoesNotExist, got: {other}"),
+        }
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::allocate_job — NoWorkersOnline when registry is empty
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn allocate_job_returns_no_workers_online_when_empty(pool: SqlitePool) -> Result<()> {
+        let (registry, db) = make_registry(&pool).await?;
+
+        init_job_request("req1", db.clone()).await?;
+
+        let err = registry
+            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .await
+            .expect_err("expected NoWorkersOnline");
+
+        match err {
+            WorkerRegistryErr::NoWorkersOnline => {}
+            other => panic!("expected NoWorkersOnline, got: {other}"),
+        }
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::allocate_job — BentoApiErr auto-deregisters the worker
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn allocate_job_bento_api_err_deregisters_worker(pool: SqlitePool) -> Result<()> {
+        let (registry, db) = make_registry(&pool).await?;
+        let (worker_id, _) = init_worker_registry(1, &registry).await?;
+
+        // Configure the mock client to fail create_stark_job with BentoApiErr.
+        {
+            let workers = registry.workers.read().await;
+            let worker = workers.get(&worker_id).unwrap();
+            let mock = MockBentoClient::from_dyn_bento(&worker.bento_client);
+            *mock.create_job_error.lock().await = Some(WorkerErr::BentoApiErr(
+                SdkErr::InternalServerErr("simulated bento api error".into()),
+            ));
+        }
+
+        init_job_request("req1", db.clone()).await?;
+
+        // allocate_job should swallow the error and deregister the worker.
+        registry
+            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .await?;
+
+        // Worker must be removed from the in-memory map.
+        assert!(
+            !registry.workers.read().await.contains_key(&worker_id),
+            "worker must have been deregistered after BentoApiErr"
+        );
+
+        // Worker state in DB must be Offline.
+        let state = db.get_worker_state(&worker_id).await?;
+        assert_eq!(
+            state,
+            WorkerState::Offline,
+            "worker DB state must be Offline after BentoApiErr deregistration"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::allocate_job — TaskDbSqlxErr auto-deregisters the worker
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn allocate_job_taskdb_sqlx_err_deregisters_worker(pool: SqlitePool) -> Result<()> {
+        let (registry, db) = make_registry(&pool).await?;
+        let (worker_id, _) = init_worker_registry(1, &registry).await?;
+
+        // Configure the mock client to fail create_stark_job with TaskDbSqlxErr.
+        {
+            let workers = registry.workers.read().await;
+            let worker = workers.get(&worker_id).unwrap();
+            let mock = MockBentoClient::from_dyn_bento(&worker.bento_client);
+            *mock.create_job_error.lock().await =
+                Some(WorkerErr::TaskDbSqlxErr(sqlx::Error::RowNotFound));
+        }
+
+        init_job_request("req1", db.clone()).await?;
+
+        // allocate_job should swallow the error and deregister the worker.
+        registry
+            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .await?;
+
+        // Worker must be gone from in-memory map.
+        assert!(
+            !registry.workers.read().await.contains_key(&worker_id),
+            "worker must have been deregistered after TaskDbSqlxErr"
+        );
+
+        // Worker state in DB must be Offline.
+        let state = db.get_worker_state(&worker_id).await?;
+        assert_eq!(
+            state,
+            WorkerState::Offline,
+            "worker DB state must be Offline after TaskDbSqlxErr deregistration"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::has_online_worker — false when no workers registered
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn has_online_worker_returns_false_when_empty(pool: SqlitePool) -> Result<()> {
+        let (registry, _) = make_registry(&pool).await?;
+
+        assert!(
+            !registry.has_online_worker().await?,
+            "has_online_worker must be false for an empty registry"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::has_online_worker — true with one worker, false after deregister
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn has_online_worker_reflects_registration_state(pool: SqlitePool) -> Result<()> {
+        let (registry, _) = make_registry(&pool).await?;
+
+        let (worker_id, _) = init_worker_registry(1, &registry).await?;
+        assert!(
+            registry.has_online_worker().await?,
+            "has_online_worker must be true after registering a worker"
+        );
+
+        registry.deregister_worker(&worker_id).await?;
+        assert!(
+            !registry.has_online_worker().await?,
+            "has_online_worker must be false after deregistering the only worker"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::get_workers_stats — returns stats for all registered workers
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn get_workers_stats_returns_correct_data(pool: SqlitePool) -> Result<()> {
+        let (registry, db) = make_registry(&pool).await?;
+
+        let (w1_id, _) = init_worker_registry(1, &registry).await?;
+        let (w2_id, _) = init_worker_registry(2, &registry).await?;
+
+        // Give worker1 one running job.
+        init_job_request("req1", db.clone()).await?;
+        init_worker_job(
+            &w1_id,
+            &JobRequestId::from("req1"),
+            &mock_uuid!(1),
+            db.clone(),
+            None,
+        )
+        .await?;
+
+        let stats = registry.get_workers_stats().await?;
+        assert_eq!(stats.len(), 2, "should return stats for both workers");
+
+        let w1_stats = stats.iter().find(|s| s.id == w1_id).expect("w1 stats");
+        let w2_stats = stats.iter().find(|s| s.id == w2_id).expect("w2 stats");
+
+        assert_eq!(
+            w1_stats.running_jobs.len(),
+            1,
+            "worker1 should have 1 running job"
+        );
+        assert_eq!(
+            w2_stats.running_jobs.len(),
+            0,
+            "worker2 should have 0 running jobs"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::get_workers_info — is_online reflects Online/Offline state
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn get_workers_info_correct_is_online_field(pool: SqlitePool) -> Result<()> {
+        let (registry, _) = make_registry(&pool).await?;
+
+        let (w1_id, _) = init_worker_registry(1, &registry).await?;
+        let (w2_id, _) = init_worker_registry(2, &registry).await?;
+        registry.deregister_worker(&w2_id).await?;
+
+        let infos = registry.get_workers_info().await?;
+        assert_eq!(infos.len(), 2);
+
+        let w1_info = infos.iter().find(|i| i.id == w1_id).expect("w1 info");
+        let w2_info = infos.iter().find(|i| i.id == w2_id).expect("w2 info");
+
+        assert!(w1_info.is_online, "worker1 must be online");
+        assert!(
+            !w2_info.is_online,
+            "worker2 must be offline after deregistration"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::get_worker_info — Ok(None) for unknown worker ID
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn get_worker_info_returns_none_for_unknown_id(pool: SqlitePool) -> Result<()> {
+        let (registry, _) = make_registry(&pool).await?;
+
+        let result = registry
+            .get_worker_info(&WorkerId::from("does-not-exist"))
+            .await?;
+        assert!(
+            result.is_none(),
+            "get_worker_info must return None for an unknown ID"
+        );
+
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------
+    // WorkerRegistry::get_worker_info — Ok(Some) with correct data for known worker
+    // ---------------------------------------------------------------------------
+    #[sqlx::test]
+    async fn get_worker_info_returns_correct_data_for_known_worker(pool: SqlitePool) -> Result<()> {
+        let (registry, db) = make_registry(&pool).await?;
+
+        let (w1_id, w1_cfg) = init_worker_registry(1, &registry).await?;
+
+        init_job_request("req1", db.clone()).await?;
+        init_worker_job(
+            &w1_id,
+            &JobRequestId::from("req1"),
+            &mock_uuid!(1),
+            db.clone(),
+            None,
+        )
+        .await?;
+
+        let info = registry
+            .get_worker_info(&w1_id)
+            .await?
+            .expect("expected Some for a known worker");
+
+        assert_eq!(info.id, w1_id);
+        assert_eq!(info.config, w1_cfg);
+        assert!(info.is_online, "registered worker must be online");
+        assert_eq!(info.running_jobs.len(), 1, "should report one running job");
 
         Ok(())
     }

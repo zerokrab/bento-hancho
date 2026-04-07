@@ -308,6 +308,47 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn monitor_handle_failed_none_status_at_max_retries(pool: SqlitePool) -> Result<()> {
+        let (db, registry, _, _) = setup_test(pool).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+
+        let worker_id = WorkerId::from("worker1");
+        init_worker_registry(1, &registry).await?;
+        let request = init_job_request("request1", db.clone()).await?;
+
+        const TEST_MAX_RETRIES: usize = 3;
+        for i in 0..TEST_MAX_RETRIES {
+            init_worker_job(
+                &worker_id,
+                &request.id,
+                &mock_uuid!(i + 1),
+                db.clone(),
+                None,
+            )
+            .await?;
+        }
+
+        // Send JobFailed with None status — exercises the branch that calls
+        // update_job_request_state directly instead of update_job_request_state_and_status.
+        handle_worker_update(
+            &JobQueueMsg::JobFailed(request.id.clone(), None),
+            db.clone(),
+            tx,
+            TEST_MAX_RETRIES,
+        )
+        .await;
+
+        // No retry should have been dispatched to the registry.
+        assert!(rx.is_empty());
+
+        // Request must be marked Failed even though no JobStatus was provided.
+        let request = db.get_job_request(&request.id).await?;
+        assert_eq!(request.state, BentoJobState::Failed);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
     async fn monitor_handle_worker_offline(pool: SqlitePool) -> Result<()> {
         let (db, registry, _, _) = setup_test(pool).await?;
         let (tx, mut rx) = tokio::sync::mpsc::channel(10);

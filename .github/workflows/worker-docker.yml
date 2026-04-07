@@ -46,7 +46,7 @@ jobs:
           version: 'tags/v${{ env.GOST_VERSION }}'
           file: 'gost_${{ env.GOST_VERSION }}_linux_amd64v3.tar.gz'
           target: ./gost.tar.gz
-          token: ${{ secrets.GH_TOKEN }}
+          token: ${{ github.token }}
 
       - name: Untar gost binary into worker/
         run: |

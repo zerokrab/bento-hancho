@@ -1,0 +1,70 @@
+services:
+  - name: minio-forward
+    addr: :9000
+    handler:
+      type: tcp
+      chain: chain-0
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+      - name: minio-target
+        addr: ${MANAGER_TS_IP}:9000
+
+  - name: prometheus-forward
+    addr: :7001
+    handler:
+      type: tcp
+      chain: chain-0
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: prometheus-target
+          addr: ${MONITORING_TS_IP}:7001
+
+  - name: promtail-forward
+    addr: :7002
+    handler:
+      type: tcp
+      chain: chain-0
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: promtail-target
+          addr: ${MONITORING_TS_IP}:7002
+
+  - name: hancho-forward
+    addr: :${MANAGER_HANCHO_PORT}
+    handler:
+      type: tcp
+      chain: chain-0
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: hancho-target
+          addr: ${MANAGER_TS_IP}:${MANAGER_HANCHO_PORT}
+
+  - name: postgres-proxy
+    addr: "0.0.0.0:15432"
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - addr: "127.0.0.1:5432"  # the actual postgres inside the container
+
+chains:
+  - name: chain-0
+    hops:
+      - name: hop-0
+        nodes:
+          - name: tailscale-socks5
+            addr: localhost:1055
+            connector:
+              type: socks5
+            dialer:
+              type: tcp

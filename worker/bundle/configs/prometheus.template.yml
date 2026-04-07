@@ -1,0 +1,39 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 1m
+  external_labels:
+    host: ${HOST_NAME}
+    environment: ${HOST_ENV}
+    platform: ${HOST_PLATFORM}
+
+remote_write:
+  - 'url': ${PROM_REMOTE_URL}
+
+scrape_configs:
+  - job_name: 'node_exporter'
+    static_configs:
+      - targets: ['localhost:9100']
+    metric_relabel_configs:
+      # Drop non-root filesystem mountpoints (anything with / followed by more characters)
+      - source_labels: [ mountpoint ]
+        regex: '/.+'
+        action: drop
+
+      # Keep only the metrics we care about
+      - source_labels: [ __name__ ]
+        regex: 'node_filesystem_(avail_bytes|size_bytes)|node_cpu_seconds_total|node_network_receive_bytes_total|node_network_transmit_bytes_total|node_memory_(MemAvailable_bytes|MemTotal_bytes)'
+        action: keep
+
+  - job_name: 'dcgm'
+    static_configs:
+      - targets: [ 'localhost:9400' ]
+    metric_relabel_configs:
+      # Keep key GPU metrics
+      - source_labels: [ __name__ ]
+        regex: 'DCGM_FI_DEV_(GPU_UTIL|MEM_COPY_UTIL|GPU_TEMP|FB_USED|FB_FREE)'
+        action: keep
+#
+#  - job_name: 'promtail'
+#    static_configs:
+#      - targets: ['localhost:9080']
+

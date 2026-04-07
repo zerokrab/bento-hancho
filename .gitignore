@@ -6,3 +6,6 @@ recipe.json
 .DS_Store
 .worktrees/
 tmp/
+worker/testing/fileserver/
+worker/testing/worker-storage/
+worker/gost

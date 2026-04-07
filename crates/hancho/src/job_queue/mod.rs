@@ -185,8 +185,10 @@ impl JobQueue {
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
+    use crate::db::errors::HanchoDbErr;
+    use crate::metrics::Metrics;
     use crate::test_helpers::bento_api_mock::MockBentoApiFactory;
-    use crate::test_helpers::{init_logger, init_worker_registry};
+    use crate::test_helpers::{init_job_request, init_logger, init_worker_registry};
     use crate::worker_registry::WorkerRegistry;
     use anyhow::Result;
     use sqlx::SqlitePool;
@@ -265,6 +267,75 @@ mod tests {
 
         let msg = registry_rx.recv().await;
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request_id.clone())));
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_request_status_returns_status_for_existing_job(pool: SqlitePool) -> Result<()> {
+        let (db, _, queue, _) = setup_test(pool).await?;
+
+        let request = init_job_request("request1", db.clone()).await?;
+
+        let status = queue.get_request_status(&request.id).await?;
+
+        assert_eq!(status, request.status);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn get_request_status_returns_err_for_nonexistent_job(pool: SqlitePool) -> Result<()> {
+        let (_, _, queue, _) = setup_test(pool).await?;
+
+        let err = queue
+            .get_request_status(&"nonexistent-id".to_string())
+            .await
+            .expect_err("expected Err for nonexistent job id");
+
+        let db_err = err
+            .downcast_ref::<HanchoDbErr>()
+            .expect("expected HanchoDbErr");
+
+        assert!(
+            matches!(db_err, HanchoDbErr::JobRequestNotFound(_)),
+            "expected JobRequestNotFound, got {db_err:?}"
+        );
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn sync_metrics_sets_gauge_counts_for_known_states(pool: SqlitePool) -> Result<()> {
+        let (db, _, queue, _) = setup_test(pool).await?;
+
+        init_job_request("request1", db.clone()).await?;
+        init_job_request("request2", db.clone()).await?;
+
+        let metrics = Metrics::new();
+        queue.sync_metrics(&metrics).await;
+
+        // Both requests start in Running state; gauge for Running must be 2.
+        let running_gauge = metrics.job_queue.request_state_counts.get_or_create(
+            &crate::metrics::job_queue::RequestStateLabels {
+                state: BentoJobState::Running.to_string(),
+            },
+        );
+        assert_eq!(running_gauge.get(), 2);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn sync_metrics_does_not_propagate_db_errors(pool: SqlitePool) -> Result<()> {
+        let (_, _, queue, _) = setup_test(pool.clone()).await?;
+
+        // Close the pool so the DB query inside sync_metrics fails.
+        pool.close().await;
+
+        let metrics = Metrics::new();
+        // Must return without panicking — errors are swallowed and only logged.
+        queue.sync_metrics(&metrics).await;
 
         Ok(())
     }

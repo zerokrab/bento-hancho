@@ -5,7 +5,7 @@ recipe.json
 .idea/
 .DS_Store
 .worktrees/
-docs/plans
+docs/plans/
 tmp/
 worker/testing/fileserver/
 worker/testing/worker-storage/

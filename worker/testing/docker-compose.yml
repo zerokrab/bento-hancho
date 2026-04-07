@@ -1,0 +1,37 @@
+services:
+  fileserver:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./fileserver:/usr/share/nginx/html:ro
+
+  hancho-worker:
+    build:
+      context: .
+      dockerfile: ./docker/worker.dockerfile
+    depends_on:
+      - fileserver
+    volumes:
+      - ./testing/worker-storage:/storage
+    ports:
+      - "5432:5432"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu ]
+    environment:
+      - BUNDLES_URL=http://fileserver:80
+      - GROTH16_ARTIFACTS_URL=http://fileserver:80/groth16_artifacts.tar.zst
+      - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
+      - HOST_ENV=staging
+      - HOST_PLATFORM=local
+      - TS_AUTH_KEY=***
+      - MANAGER_TS_IP=0.0.0.0
+      - MONITORING_TS_IP=0.0.0.0
+
+volumes:
+  hancho-worker-test:

@@ -44,7 +44,7 @@ COPY --from=tailscale-source /usr/local/bin/tailscaled /usr/local/bin/tailscaled
 COPY --from=tailscale-source /usr/local/bin/tailscale /usr/local/bin/tailscale
 RUN mkdir -p /var/run/tailscale /var/cache/tailscale /var/lib/tailscale
 
-COPY ../gost /usr/bin/gost
+COPY gost /usr/bin/gost
 RUN chmod +x /usr/bin/gost
 
 RUN mkdir -p /bundle

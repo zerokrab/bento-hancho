@@ -169,7 +169,7 @@ pub mod bento_api_mock {
         /// When `Some`, `ping()` returns this error instead of `Ok(())`.
         ping_error: Mutex<Option<WorkerErr>>,
         /// When `Some`, `create_stark_job` / `create_snark_job` return this error.
-        create_job_error: Mutex<Option<WorkerErr>>,
+        pub create_job_error: Mutex<Option<WorkerErr>>,
     }
 
     impl MockBentoClient {
@@ -402,6 +402,35 @@ pub mod bento_api_mock {
             cfg: &WorkerConfig,
             metrics: Option<Arc<WorkerMetrics>>,
         ) -> Result<Arc<dyn BentoAPI>, WorkerErr> {
+            Ok(Arc::new(
+                MockBentoClient::new(worker_id, &cfg.taskdb_url, &cfg.api_url, metrics).await?,
+            ))
+        }
+    }
+
+    /// A factory that returns an error for the specified worker ID, simulating a
+    /// ping failure. All other workers get a normal `MockBentoClient`.
+    pub struct FailingBentoApiFactory {
+        fail_id: WorkerId,
+    }
+
+    impl FailingBentoApiFactory {
+        pub fn fail_for_id(id: WorkerId) -> Self {
+            Self { fail_id: id }
+        }
+    }
+
+    #[async_trait]
+    impl BentoApiFactory for FailingBentoApiFactory {
+        async fn create_client(
+            &self,
+            worker_id: &WorkerId,
+            cfg: &WorkerConfig,
+            metrics: Option<Arc<WorkerMetrics>>,
+        ) -> Result<Arc<dyn BentoAPI>, WorkerErr> {
+            if worker_id == &self.fail_id {
+                return Err(WorkerErr::BentoApiConnectionFailed);
+            }
             Ok(Arc::new(
                 MockBentoClient::new(worker_id, &cfg.taskdb_url, &cfg.api_url, metrics).await?,
             ))

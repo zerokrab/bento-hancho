@@ -122,6 +122,10 @@ pub mod bento_api_mock {
         snark_statuses: Mutex<HashMap<BentoUuid, VecDeque<SnarkStatusRes>>>,
         taskdb_job_states: Mutex<HashMap<BentoUuid, VecDeque<Result<BentoJobState, WorkerErr>>>>,
         taskdb_exec_stats: Mutex<HashMap<BentoUuid, VecDeque<ExecutorResp>>>,
+        /// When `Some`, `ping()` returns this error instead of `Ok(())`.
+        ping_error: Mutex<Option<WorkerErr>>,
+        /// When `Some`, `create_stark_job` / `create_snark_job` return this error.
+        create_job_error: Mutex<Option<WorkerErr>>,
     }
 
     impl MockBentoClient {
@@ -191,6 +195,16 @@ pub mod bento_api_mock {
             map.insert(job_id.clone(), VecDeque::from(states));
         }
 
+        /// Make the next `ping()` call return `Err(err)`.
+        pub async fn set_ping_error(&self, err: WorkerErr) {
+            *self.ping_error.lock().await = Some(err);
+        }
+
+        /// Make `create_stark_job` / `create_snark_job` return `Err(err)`.
+        pub async fn set_create_job_error(&self, err: WorkerErr) {
+            *self.create_job_error.lock().await = Some(err);
+        }
+
         pub async fn set_next_exec_stats(&self, job_id: &BentoUuid, segments: u64, cycles: u64) {
             let mut map = self.taskdb_exec_stats.lock().await;
 
@@ -241,6 +255,8 @@ pub mod bento_api_mock {
                 snark_statuses: Mutex::new(HashMap::new()),
                 taskdb_job_states: Mutex::new(HashMap::new()),
                 taskdb_exec_stats: Mutex::new(HashMap::new()),
+                ping_error: Mutex::new(None),
+                create_job_error: Mutex::new(None),
             })
         }
 
@@ -249,6 +265,9 @@ pub mod bento_api_mock {
             _user_id: &str,
             _reqs: &ProofReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.create_job_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             match ids.is_empty() {
                 true => Ok(Uuid::new_v4().to_string()),
@@ -262,6 +281,9 @@ pub mod bento_api_mock {
             _compression: CompressType,
             _reqs: &SnarkReq,
         ) -> Result<BentoUuid, WorkerErr> {
+            if let Some(err) = self.create_job_error.lock().await.take() {
+                return Err(err);
+            }
             let mut ids = self.job_ids.lock().await;
             if ids.is_empty() {
                 Ok(Uuid::new_v4().to_string())
@@ -319,6 +341,9 @@ pub mod bento_api_mock {
         }
 
         async fn ping(&self) -> Result<(), WorkerErr> {
+            if let Some(err) = self.ping_error.lock().await.take() {
+                return Err(err);
+            }
             Ok(())
         }
     }

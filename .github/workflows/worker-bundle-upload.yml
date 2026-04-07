@@ -1,0 +1,47 @@
+name: Worker - Upload Bundle to R2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  upload-bundle:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Generate version tag
+        id: version_tag
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          TIMESTAMP=$(date -u +%Y%m%d-%H%M%S)
+          VERSION="${SHORT_SHA}-${TIMESTAMP}"
+
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+
+          echo "Generated version tag: ${VERSION}"
+
+      - name: Create tarball from bundle
+        run: tar -caf ${{ steps.version_tag.outputs.version }}.tar.zst -C worker/bundle .
+
+      - name: Create latest version file
+        run: echo "${{ steps.version_tag.outputs.version }}" >> latest
+
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          # Upload tarball
+          aws s3 cp ${{ steps.version_tag.outputs.version }}.tar.zst \
+            s3://$R2_BUCKET/bundles/${{ steps.version_tag.outputs.version }}.tar.zst \
+            --endpoint-url $R2_ENDPOINT
+
+          # Upload (overwrite) latest version file
+          aws s3 cp latest \
+            s3://$R2_BUCKET/bundles/latest \
+            --endpoint-url $R2_ENDPOINT

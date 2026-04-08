@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'worker/**'
+      - 'docs/**'
+      - 'dashboards/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  binary:
+    name: Build & Publish Linux Binary
+    runs-on: self-hosted
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build release binary
+        run: cargo build --release --bin hancho
+        env:
+          CARGO_TARGET_DIR: ~/cargo-target
+          TMPDIR: ~/build-tmp
+
+      - name: Stage binary
+        run: |
+          mkdir -p dist
+          cp ~/cargo-target/release/hancho dist/hancho-linux-x86_64
+
+      - name: Delete existing development release (if any)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete development --repo ${{ github.repository }} --yes 2>/dev/null || true
+          git push origin :refs/tags/development 2>/dev/null || true
+
+      - name: Create development pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create development \
+            --repo ${{ github.repository }} \
+            --title "Development" \
+            --notes "Latest build from \`main\` — commit \`${{ github.sha }}\`." \
+            --prerelease \
+            dist/hancho-linux-x86_64

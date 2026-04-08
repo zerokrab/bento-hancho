@@ -3,12 +3,10 @@
 /* ── zerokrab brand tokens ──────────────────────────────────────────────── */
 :root,
 [data-theme='dark'] {
-  /* Accent — zerokrab electric green */
   --sl-color-accent-low:    #002a1a;
   --sl-color-accent:        #00ff88;
   --sl-color-accent-high:   #b8ffda;
 
-  /* Grays — near-black background palette */
   --sl-color-white:         #b8ffda;
   --sl-color-gray-1:        #b8ffda;
   --sl-color-gray-2:        #7abf9a;
@@ -18,32 +16,50 @@
   --sl-color-gray-6:        #050a07;
   --sl-color-black:         #020604;
 
-  /* Text */
   --sl-color-text:          #b8ffda;
-  --sl-color-text-invert:   #050a07;
+  --sl-color-text-invert:   #020604;
   --sl-color-text-accent:   #00ff88;
 
-  /* Hairline */
-  --sl-color-hairline:      rgba(0, 255, 136, 0.15);
+  --sl-color-hairline:       rgba(0, 255, 136, 0.15);
   --sl-color-hairline-light: rgba(0, 255, 136, 0.08);
 
-  /* Fonts */
-  --sl-font:                'Inter', ui-sans-serif, system-ui, sans-serif;
-  --sl-font-mono:           'Share Tech Mono', 'Fira Code', ui-monospace, monospace;
+  --sl-font:      'Inter', ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'Share Tech Mono', 'Fira Code', ui-monospace, monospace;
 }
 
-/* ── Heading font: Orbitron ─────────────────────────────────────────────── */
+/* ── Headings: Orbitron ─────────────────────────────────────────────────── */
 h1, h2, h3, h4, h5, h6 {
   font-family: 'Orbitron', monospace;
   letter-spacing: 0.02em;
 }
-
-/* Page title (h1) — tighter letter spacing at large size */
 .sl-markdown-content h1 {
   letter-spacing: 0.04em;
 }
 
-/* ── Sidebar site title ─────────────────────────────────────────────────── */
+/* ── Sidebar nav ────────────────────────────────────────────────────────── */
+/* Inactive links */
+.sidebar-content a {
+  color: var(--sl-color-gray-2);
+}
+.sidebar-content a:hover {
+  color: var(--sl-color-accent-high);
+}
+
+/* Section group labels */
+.group-label span {
+  color: var(--sl-color-accent);
+  font-family: 'Orbitron', monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* Active item: Starlight applies
+     color: --sl-color-text-invert  (#020604, near-black)
+     background: --sl-color-text-accent (#00ff88, green)
+   This is correct — do NOT add a color override here. */
+
+/* ── Logo / site title ──────────────────────────────────────────────────── */
 .site-title {
   font-family: 'Orbitron', monospace;
   font-weight: 700;
@@ -51,14 +67,7 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--sl-color-accent) !important;
 }
 
-/* ── Accent elements ────────────────────────────────────────────────────── */
-/* Active nav item left border */
-a[aria-current='page'] {
-  border-inline-start-color: var(--sl-color-accent);
-  color: var(--sl-color-accent) !important;
-}
-
-/* Links */
+/* ── Content links ──────────────────────────────────────────────────────── */
 .sl-markdown-content a {
   color: var(--sl-color-accent);
 }
@@ -66,20 +75,20 @@ a[aria-current='page'] {
   color: var(--sl-color-accent-high);
 }
 
-/* Inline code */
+/* ── Inline code ────────────────────────────────────────────────────────── */
 .sl-markdown-content :not(pre) > code {
   background-color: rgba(0, 255, 136, 0.08);
   border: 1px solid rgba(0, 255, 136, 0.2);
   color: var(--sl-color-accent-high);
 }
 
-/* Code block header */
+/* ── Code block header ──────────────────────────────────────────────────── */
 .expressive-code .frame .header {
   background-color: #0a110d;
   border-bottom-color: rgba(0, 255, 136, 0.15);
 }
 
-/* ── Subtle grid background on body (zerokrab aesthetic) ─────────────────── */
+/* ── Subtle grid background ─────────────────────────────────────────────── */
 body {
   background-image:
     linear-gradient(rgba(0, 255, 136, 0.03) 1px, transparent 1px),

@@ -4,8 +4,6 @@ description: What Bento Hancho is, where it fits in the Boundless stack, and how
 draft: false
 ---
 
-import { Card } from '@astrojs/starlight/components';
-
 ## What is Bento Hancho?
 
 Bento Hancho is a middleware layer that enables **horizontal scaling of Bento proving infrastructure**.
@@ -22,11 +20,11 @@ Hancho leads the Bento workers so your Broker doesn't have to.
 
 ```
 Broker
-  └── Bento Hancho (Manager)
-        ├── Worker A  →  Bento + GPU + MinIO
-        ├── Worker B  →  Bento + GPU + MinIO
-        └── Worker C  →  Bento + GPU + MinIO
-                              ↑
+  \u2514\u2500\u2500 Bento Hancho (Manager)
+        \u251c\u2500\u2500 Worker A  \u2192  Bento + GPU + MinIO
+        \u251c\u2500\u2500 Worker B  \u2192  Bento + GPU + MinIO
+        \u2514\u2500\u2500 Worker C  \u2192  Bento + GPU + MinIO
+                              \u2191
                          Shared MinIO (S3)
 ```
 
@@ -61,3 +59,5 @@ Your Broker sees a single Bento endpoint. Hancho handles the rest.
 4. The Worker polls Bento for status changes and reports back to Hancho
 5. On success, Hancho caches the result and returns it to the Broker
 6. On failure, Hancho retries on another Worker (if attempts remain)
+
+[Get started with the Quickstart \u2192](/quickstart/)

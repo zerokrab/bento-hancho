@@ -1,14 +1,29 @@
 {
   "name": "Bento Hancho",
+  "theme": "willow",
+  "appearance": {
+    "default": "dark",
+    "strict": true
+  },
   "logo": {
     "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
+    "dark": "/logo/dark.svg",
+    "href": "https://zerokrab.com"
   },
   "favicon": "/favicon.svg",
   "colors": {
-    "primary": "#0D9373",
-    "light": "#07C983",
-    "dark": "#0D9373"
+    "primary": "#00ff88",
+    "light": "#00ff88",
+    "dark": "#00cc66"
+  },
+  "fonts": {
+    "heading": {
+      "family": "Orbitron",
+      "weight": 700
+    },
+    "body": {
+      "family": "Inter"
+    }
   },
   "topbarLinks": [
     {

@@ -1,33 +1,33 @@
 use crate::db::HanchoSQLiteDB;
-use crate::db::types::{BentoJobState, JobRequestId, JobStatus, WorkerId};
+use crate::db::types::{BentoJobState, ProofRequestId, ProofRequestStatus, WorkerId};
 use crate::worker_registry::WorkerRegistryMsg;
 use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 use tracing::instrument;
 
 #[derive(Debug, PartialEq)]
-pub enum JobQueueMsg {
-    // Job successful, request can be completed
-    JobSucceeded(JobRequestId, JobStatus),
-    // Job failed, may be retried. Status included if available
-    JobFailed(JobRequestId, Option<JobStatus>),
-    // Job has exceeded the expected duration
-    JobTimeout(JobRequestId),
-    // Worker is unreachable, retry all running jobs
+pub enum RequestQueueMsg {
+    // Worker job succeeded; proof request can be completed
+    JobSucceeded(ProofRequestId, ProofRequestStatus),
+    // Worker job failed; proof request may be retried. Status included if available
+    JobFailed(ProofRequestId, Option<ProofRequestStatus>),
+    // Worker job has exceeded the expected duration
+    JobTimeout(ProofRequestId),
+    // Worker is unreachable; retry all running jobs for its proof requests
     WorkerOffline(WorkerId),
 }
 
 pub async fn handle_worker_update(
-    update: &JobQueueMsg,
+    update: &RequestQueueMsg,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
     max_retries: usize,
 ) {
     match update {
-        JobQueueMsg::JobSucceeded(request_id, status) => {
+        RequestQueueMsg::JobSucceeded(request_id, status) => {
             handle_job_succeeded(request_id, status, db.clone()).await;
         }
-        JobQueueMsg::JobFailed(request_id, status) => {
+        RequestQueueMsg::JobFailed(request_id, status) => {
             handle_job_failed(
                 request_id,
                 status,
@@ -37,10 +37,10 @@ pub async fn handle_worker_update(
             )
             .await;
         }
-        JobQueueMsg::WorkerOffline(worker_id) => {
+        RequestQueueMsg::WorkerOffline(worker_id) => {
             handle_worker_offline(worker_id, db.clone(), registry_tx.clone()).await;
         }
-        JobQueueMsg::JobTimeout(request_id) => {
+        RequestQueueMsg::JobTimeout(request_id) => {
             handle_job_timeout(request_id, db.clone(), registry_tx.clone(), max_retries).await;
         }
     }
@@ -48,20 +48,20 @@ pub async fn handle_worker_update(
 
 #[instrument(skip(status, db), name = "")]
 async fn handle_job_succeeded(
-    request_id: &JobRequestId,
-    status: &JobStatus,
+    request_id: &ProofRequestId,
+    status: &ProofRequestStatus,
     db: Arc<HanchoSQLiteDB>,
 ) {
     tracing::debug!("Worker reported job succeeded");
-    db.update_job_request_state_and_status(request_id, status)
+    db.update_proof_request_state_and_status(request_id, status)
         .await
-        .expect("Failed to update job state");
+        .expect("Failed to update proof request state");
 }
 
 #[instrument(skip(status, db, registry_tx), name = "")]
 async fn handle_job_failed(
-    request_id: &JobRequestId,
-    status: &Option<JobStatus>,
+    request_id: &ProofRequestId,
+    status: &Option<ProofRequestStatus>,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
     max_retries: usize,
@@ -73,17 +73,17 @@ async fn handle_job_failed(
     match jobs {
         Ok(jobs) => {
             if jobs.len() >= max_retries {
-                tracing::warn!("Max retries reached for request");
+                tracing::warn!("Max retries reached for proof request");
 
                 match status {
                     Some(status) => db
-                        .update_job_request_state_and_status(request_id, status)
+                        .update_proof_request_state_and_status(request_id, status)
                         .await
-                        .expect("Failed to update job state"),
+                        .expect("Failed to update proof request state"),
                     None => db
-                        .update_job_request_state(request_id, BentoJobState::Failed)
+                        .update_proof_request_state(request_id, BentoJobState::Failed)
                         .await
-                        .expect("Failed to update job state"),
+                        .expect("Failed to update proof request state"),
                 }
             } else {
                 let res = registry_tx
@@ -91,15 +91,15 @@ async fn handle_job_failed(
                     .await;
                 match res {
                     Ok(()) => {
-                        tracing::debug!("Reallocated request for retry");
+                        tracing::debug!("Reallocated proof request for retry");
                     }
                     Err(e) => {
-                        tracing::error!("Failed to reallocate job. err={e}");
+                        tracing::error!("Failed to reallocate proof request. err={e}");
                     }
                 }
             }
         }
-        Err(e) => tracing::error!("Failed to get worker jobs from db for request err={e}"),
+        Err(e) => tracing::error!("Failed to get worker jobs from db for proof request err={e}"),
     }
 }
 
@@ -123,14 +123,14 @@ async fn handle_worker_offline(
             for job in jobs {
                 db.update_worker_job_state(&job.id, BentoJobState::Failed)
                     .await
-                    .expect("Failed to update job state");
+                    .expect("Failed to update worker job state");
 
                 match registry_tx
                     .send(WorkerRegistryMsg::RunJob(job.request_id.clone()))
                     .await
                 {
                     Ok(()) => {}
-                    Err(e) => tracing::error!("Failed to reallocate job. err={e}",),
+                    Err(e) => tracing::error!("Failed to reallocate proof request. err={e}",),
                 }
             }
         }
@@ -140,7 +140,7 @@ async fn handle_worker_offline(
 
 #[instrument(skip(db, registry_tx), name = "")]
 async fn handle_job_timeout(
-    request_id: &JobRequestId,
+    request_id: &ProofRequestId,
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
     max_retries: usize,
@@ -150,11 +150,11 @@ async fn handle_job_timeout(
     match jobs {
         Ok(jobs) => {
             if jobs.len() >= max_retries {
-                tracing::error!("Max job retries reached for request");
+                tracing::error!("Max job retries reached for proof request");
 
-                db.update_job_request_state(request_id, BentoJobState::Failed)
+                db.update_proof_request_state(request_id, BentoJobState::Failed)
                     .await
-                    .expect("Failed to update job state");
+                    .expect("Failed to update proof request state");
             } else {
                 let res = registry_tx
                     .send(WorkerRegistryMsg::RunJob(request_id.clone()))
@@ -162,18 +162,18 @@ async fn handle_job_timeout(
                 match res {
                     Ok(()) => {
                         tracing::debug!(
-                            "Reallocated request for retry {} of {}",
+                            "Reallocated proof request for retry {} of {}",
                             jobs.len(),
                             max_retries
                         );
                     }
                     Err(e) => {
-                        tracing::error!("Failed to run new job. err={e}");
+                        tracing::error!("Failed to run new worker job for proof request. err={e}");
                     }
                 }
             }
         }
-        Err(e) => tracing::error!("Failed to get worker jobs from db. err={e}"),
+        Err(e) => tracing::error!("Failed to get worker jobs from db for proof request. err={e}"),
     }
 }
 
@@ -182,10 +182,10 @@ mod tests {
     use super::*;
     use crate::db::types::BentoJobState;
     use crate::db::types::BentoUuid;
-    use crate::job_queue::tests::setup_test;
     use crate::mock_uuid;
+    use crate::request_queue::tests::setup_test;
     use crate::test_helpers::{
-        init_job_request, init_worker_job, init_worker_registry, wait_for_channel,
+        init_proof_request, init_worker_job, init_worker_registry, wait_for_channel,
     };
     use anyhow::Result;
     use sqlx::SqlitePool;
@@ -194,12 +194,12 @@ mod tests {
     async fn monitor_handle_done(pool: SqlitePool) -> Result<()> {
         let (db, _, _, _) = setup_test(pool).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         handle_worker_update(
-            &JobQueueMsg::JobSucceeded(
+            &RequestQueueMsg::JobSucceeded(
                 request.id.clone(),
-                JobStatus::Snark {
+                ProofRequestStatus::Snark {
                     status: BentoJobState::Succeeded,
                     output: None,
                     error_msg: None,
@@ -213,7 +213,7 @@ mod tests {
 
         assert!(rx.is_empty());
 
-        let res = db.get_job_request(&request.id).await?;
+        let res = db.get_proof_request(&request.id).await?;
         assert_eq!(res.state, BentoJobState::Succeeded);
 
         Ok(())
@@ -226,12 +226,12 @@ mod tests {
 
         init_worker_registry(1, &registry).await?;
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
 
-        let status = JobStatus::Stark {
+        let status = ProofRequestStatus::Stark {
             status: BentoJobState::Failed,
             receipt_url: None,
             error_msg: None,
@@ -241,7 +241,7 @@ mod tests {
         };
 
         handle_worker_update(
-            &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
+            &RequestQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
             3,
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
         assert!(rx.is_empty());
 
-        let request = db.get_job_request(&request.id).await?;
+        let request = db.get_proof_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::Running);
 
         Ok(())
@@ -265,7 +265,7 @@ mod tests {
 
         let worker_id = WorkerId::from("worker1");
         init_worker_registry(1, &registry).await?;
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         let jobs = db.get_worker_jobs_by_request_id(&request.id).await?;
         assert_eq!(jobs.len(), 0);
@@ -282,7 +282,7 @@ mod tests {
             .await?;
         }
 
-        let status = JobStatus::Stark {
+        let status = ProofRequestStatus::Stark {
             status: BentoJobState::Failed,
             receipt_url: None,
             error_msg: None,
@@ -292,7 +292,7 @@ mod tests {
         };
 
         handle_worker_update(
-            &JobQueueMsg::JobFailed(request.id.clone(), Some(status)),
+            &RequestQueueMsg::JobFailed(request.id.clone(), Some(status)),
             db.clone(),
             tx,
             TEST_MAX_RETRIES,
@@ -301,7 +301,7 @@ mod tests {
 
         assert!(rx.is_empty());
 
-        let request = db.get_job_request(&request.id).await?;
+        let request = db.get_proof_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::Failed);
 
         Ok(())
@@ -314,7 +314,7 @@ mod tests {
 
         let worker_id = WorkerId::from("worker1");
         init_worker_registry(1, &registry).await?;
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         const TEST_MAX_RETRIES: usize = 3;
         for i in 0..TEST_MAX_RETRIES {
@@ -329,9 +329,9 @@ mod tests {
         }
 
         // Send JobFailed with None status — exercises the branch that calls
-        // update_job_request_state directly instead of update_job_request_state_and_status.
+        // update_proof_request_state directly instead of update_proof_request_state_and_status.
         handle_worker_update(
-            &JobQueueMsg::JobFailed(request.id.clone(), None),
+            &RequestQueueMsg::JobFailed(request.id.clone(), None),
             db.clone(),
             tx,
             TEST_MAX_RETRIES,
@@ -341,8 +341,8 @@ mod tests {
         // No retry should have been dispatched to the registry.
         assert!(rx.is_empty());
 
-        // Request must be marked Failed even though no JobStatus was provided.
-        let request = db.get_job_request(&request.id).await?;
+        // Request must be marked Failed even though no ProofRequestStatus was provided.
+        let request = db.get_proof_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::Failed);
 
         Ok(())
@@ -356,14 +356,14 @@ mod tests {
         let (worker1_id, _) = init_worker_registry(1, &registry).await?;
         let (_, _) = init_worker_registry(2, &registry).await?;
 
-        let request1 = init_job_request("request1", db.clone()).await?;
-        let request2 = init_job_request("request2", db.clone()).await?;
+        let request1 = init_proof_request("request1", db.clone()).await?;
+        let request2 = init_proof_request("request2", db.clone()).await?;
 
         init_worker_job(&worker1_id, &request1.id, &mock_uuid!(1), db.clone(), None).await?;
         init_worker_job(&worker1_id, &request2.id, &mock_uuid!(2), db.clone(), None).await?;
 
         handle_worker_update(
-            &JobQueueMsg::WorkerOffline(worker1_id.clone()),
+            &RequestQueueMsg::WorkerOffline(worker1_id.clone()),
             db.clone(),
             tx,
             3,
@@ -398,12 +398,12 @@ mod tests {
         let worker_id = WorkerId::from("worker1");
         init_worker_registry(1, &registry).await?;
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         init_worker_job(&worker_id, &request.id, &mock_uuid!(1), db.clone(), None).await?;
 
         handle_worker_update(
-            &JobQueueMsg::JobTimeout(request.id.clone()),
+            &RequestQueueMsg::JobTimeout(request.id.clone()),
             db.clone(),
             tx,
             3,
@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request.id.clone())));
         assert!(rx.is_empty());
 
-        let request = db.get_job_request(&request.id).await?;
+        let request = db.get_proof_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::Running);
 
         Ok(())
@@ -428,7 +428,7 @@ mod tests {
         let worker_id = WorkerId::from("worker1");
         init_worker_registry(1, &registry).await?;
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         const TEST_MAX_RETRIES: usize = 3;
         for i in 0..TEST_MAX_RETRIES {
@@ -443,7 +443,7 @@ mod tests {
         }
 
         handle_worker_update(
-            &JobQueueMsg::JobTimeout(request.id.clone()),
+            &RequestQueueMsg::JobTimeout(request.id.clone()),
             db.clone(),
             tx,
             TEST_MAX_RETRIES,
@@ -452,7 +452,7 @@ mod tests {
 
         assert!(rx.is_empty());
 
-        let request = db.get_job_request(&request.id).await?;
+        let request = db.get_proof_request(&request.id).await?;
         assert_eq!(request.state, BentoJobState::Failed);
 
         Ok(())

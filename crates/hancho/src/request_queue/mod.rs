@@ -1,10 +1,12 @@
 mod worker_updates;
 
 use crate::db::HanchoSQLiteDB;
-use crate::db::types::{BentoJobState, JobParams, JobRequest, JobRequestId, JobStatus, ProofType};
-pub(crate) use crate::job_queue::worker_updates::JobQueueMsg;
-use crate::job_queue::worker_updates::handle_worker_update;
+use crate::db::types::{
+    BentoJobState, ProofRequest, ProofRequestId, ProofRequestParams, ProofRequestStatus, ProofType,
+};
 use crate::metrics::Metrics;
+pub(crate) use crate::request_queue::worker_updates::RequestQueueMsg;
+use crate::request_queue::worker_updates::handle_worker_update;
 use crate::worker_registry::WorkerRegistryMsg;
 use anyhow::{Context, Result};
 use bonsai_sdk::responses::{ProofReq, SnarkReq};
@@ -16,13 +18,13 @@ use tracing::instrument;
 use uuid::Uuid;
 use workflow_common::CompressType;
 
-pub struct JobQueue {
+pub struct RequestQueue {
     db: Arc<HanchoSQLiteDB>,
     registry_tx: Sender<WorkerRegistryMsg>,
     max_retries: usize,
 }
 
-impl JobQueue {
+impl RequestQueue {
     pub fn new(
         db: Arc<HanchoSQLiteDB>,
         registry_tx: Sender<WorkerRegistryMsg>,
@@ -39,9 +41,9 @@ impl JobQueue {
         &self,
         reqs: &ProofReq,
         api_key: &str,
-    ) -> Result<JobRequestId> {
+    ) -> Result<ProofRequestId> {
         let request_id = Uuid::new_v4().to_string();
-        let request = JobRequest {
+        let request = ProofRequest {
             id: request_id.to_string(),
             user_id: api_key.to_string(),
             state: BentoJobState::Running,
@@ -49,14 +51,14 @@ impl JobQueue {
             last_updated: None,
             retries: 0,
             proof_type: ProofType::Stark,
-            params: JobParams::Stark {
+            params: ProofRequestParams::Stark {
                 image_id: reqs.img.clone(),
                 input_id: reqs.input.clone(),
                 assumptions: reqs.assumptions.clone().into(),
                 exec_only: reqs.execute_only,
                 exec_cycle_limit: reqs.exec_cycle_limit,
             },
-            status: JobStatus::Stark {
+            status: ProofRequestStatus::Stark {
                 status: BentoJobState::Running,
                 receipt_url: None,
                 error_msg: None,
@@ -67,15 +69,15 @@ impl JobQueue {
         };
 
         self.db
-            .insert_job_request(&request)
+            .insert_proof_request(&request)
             .await
-            .context("Failed to insert job into database")?;
+            .context("Failed to insert proof request into database")?;
 
         self.registry_tx
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
-        tracing::info!("Initiated stark job request: {}", request.params,);
+        tracing::info!("Initiated stark proof request: {}", request.params,);
 
         Ok(request_id)
     }
@@ -85,9 +87,9 @@ impl JobQueue {
         reqs: &SnarkReq,
         compression: CompressType,
         api_key: &str,
-    ) -> Result<JobRequestId> {
+    ) -> Result<ProofRequestId> {
         let request_id = Uuid::new_v4().to_string();
-        let request = JobRequest {
+        let request = ProofRequest {
             id: request_id.clone(),
             user_id: api_key.to_string(),
             state: BentoJobState::Running,
@@ -95,11 +97,11 @@ impl JobQueue {
             last_updated: None,
             retries: 0,
             proof_type: ProofType::Snark,
-            params: JobParams::Snark {
+            params: ProofRequestParams::Snark {
                 session_id: reqs.session_id.clone(),
                 compression,
             },
-            status: JobStatus::Snark {
+            status: ProofRequestStatus::Snark {
                 status: BentoJobState::Running,
                 output: None,
                 error_msg: None,
@@ -107,16 +109,16 @@ impl JobQueue {
         };
 
         self.db
-            .insert_job_request(&request)
+            .insert_proof_request(&request)
             .await
-            .context("Failed to insert job into database")?;
+            .context("Failed to insert proof request into database")?;
 
         self.registry_tx
             .send(WorkerRegistryMsg::RunJob(request_id.clone()))
             .await?;
 
         tracing::info!(
-            "Initiated snark job request {request_id} ({})",
+            "Initiated snark proof request {request_id} ({})",
             request.params
         );
 
@@ -124,18 +126,21 @@ impl JobQueue {
     }
 
     #[instrument(skip(self), name = "")]
-    pub async fn get_request_status(&self, job_id: &JobRequestId) -> Result<JobStatus> {
-        tracing::trace!("Getting job request status for {job_id}");
-        let job = self.db.get_job_request(job_id).await?;
+    pub async fn get_request_status(
+        &self,
+        request_id: &ProofRequestId,
+    ) -> Result<ProofRequestStatus> {
+        tracing::trace!("Getting proof request status for {request_id}");
+        let request = self.db.get_proof_request(request_id).await?;
 
-        Ok(job.status)
+        Ok(request.status)
     }
 
     pub async fn sync_metrics(&self, metrics: &Metrics) {
         match self.db.get_request_state_counts().await {
             Ok(counts) => {
                 for (state, count) in counts {
-                    metrics.job_queue.set_request_state_count(&state, count);
+                    metrics.request_queue.set_request_state_count(&state, count);
                 }
             }
             Err(e) => {
@@ -144,7 +149,7 @@ impl JobQueue {
         }
     }
 
-    pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<JobQueueMsg>) {
+    pub fn start_monitor(self: Arc<Self>, mut queue_rx: Receiver<RequestQueueMsg>) {
         let db = self.db.clone();
         let registry_tx = self.registry_tx.clone();
         let max_retries = self.max_retries;
@@ -155,7 +160,7 @@ impl JobQueue {
             }
         });
 
-        tracing::debug!("Started job queue monitor");
+        tracing::debug!("Started request queue monitor");
     }
 
     /// Test-only variant of `start_monitor` that calls `notify.notify_waiters()` after
@@ -165,7 +170,7 @@ impl JobQueue {
     #[doc(hidden)]
     pub fn start_monitor_with_notify(
         self: Arc<Self>,
-        mut queue_rx: Receiver<JobQueueMsg>,
+        mut queue_rx: Receiver<RequestQueueMsg>,
         notify: Arc<tokio::sync::Notify>,
     ) {
         let db = self.db.clone();
@@ -188,7 +193,7 @@ mod tests {
     use crate::db::errors::HanchoDbErr;
     use crate::metrics::Metrics;
     use crate::test_helpers::bento_api_mock::MockBentoApiFactory;
-    use crate::test_helpers::{init_job_request, init_logger, init_worker_registry};
+    use crate::test_helpers::{init_logger, init_proof_request, init_worker_registry};
     use crate::worker_registry::WorkerRegistry;
     use anyhow::Result;
     use sqlx::SqlitePool;
@@ -199,7 +204,7 @@ mod tests {
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
         Arc<WorkerRegistry>,
-        JobQueue,
+        RequestQueue,
         Receiver<WorkerRegistryMsg>,
     )> {
         init_logger();
@@ -220,7 +225,7 @@ mod tests {
             )
             .await?,
         );
-        let queue = JobQueue::new(db.clone(), registry_tx, 3);
+        let queue = RequestQueue::new(db.clone(), registry_tx, 3);
 
         Ok((db, registry, queue, registry_rx))
     }
@@ -241,7 +246,7 @@ mod tests {
 
         let request_id = queue.create_stark_request(&reqs, "").await?;
 
-        let _ = db.get_job_request(&request_id).await?;
+        let _ = db.get_proof_request(&request_id).await?;
 
         let msg = registry_rx.recv().await;
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request_id.clone())));
@@ -263,7 +268,7 @@ mod tests {
             .create_snark_request(&reqs, CompressType::Groth16, "")
             .await?;
 
-        let _ = db.get_job_request(&request_id).await?;
+        let _ = db.get_proof_request(&request_id).await?;
 
         let msg = registry_rx.recv().await;
         assert_eq!(msg, Some(WorkerRegistryMsg::RunJob(request_id.clone())));
@@ -272,10 +277,12 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn get_request_status_returns_status_for_existing_job(pool: SqlitePool) -> Result<()> {
+    async fn get_request_status_returns_status_for_existing_request(
+        pool: SqlitePool,
+    ) -> Result<()> {
         let (db, _, queue, _) = setup_test(pool).await?;
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
 
         let status = queue.get_request_status(&request.id).await?;
 
@@ -285,21 +292,23 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn get_request_status_returns_err_for_nonexistent_job(pool: SqlitePool) -> Result<()> {
+    async fn get_request_status_returns_err_for_nonexistent_request(
+        pool: SqlitePool,
+    ) -> Result<()> {
         let (_, _, queue, _) = setup_test(pool).await?;
 
         let err = queue
             .get_request_status(&"nonexistent-id".to_string())
             .await
-            .expect_err("expected Err for nonexistent job id");
+            .expect_err("expected Err for nonexistent proof request id");
 
         let db_err = err
             .downcast_ref::<HanchoDbErr>()
             .expect("expected HanchoDbErr");
 
         assert!(
-            matches!(db_err, HanchoDbErr::JobRequestNotFound(_)),
-            "expected JobRequestNotFound, got {db_err:?}"
+            matches!(db_err, HanchoDbErr::ProofRequestNotFound(_)),
+            "expected ProofRequestNotFound, got {db_err:?}"
         );
 
         Ok(())
@@ -309,15 +318,15 @@ mod tests {
     async fn sync_metrics_sets_gauge_counts_for_known_states(pool: SqlitePool) -> Result<()> {
         let (db, _, queue, _) = setup_test(pool).await?;
 
-        init_job_request("request1", db.clone()).await?;
-        init_job_request("request2", db.clone()).await?;
+        init_proof_request("request1", db.clone()).await?;
+        init_proof_request("request2", db.clone()).await?;
 
         let metrics = Metrics::new();
         queue.sync_metrics(&metrics).await;
 
         // Both requests start in Running state; gauge for Running must be 2.
-        let running_gauge = metrics.job_queue.request_state_counts.get_or_create(
-            &crate::metrics::job_queue::RequestStateLabels {
+        let running_gauge = metrics.request_queue.request_state_counts.get_or_create(
+            &crate::metrics::request_queue::RequestStateLabels {
                 state: BentoJobState::Running.to_string(),
             },
         );

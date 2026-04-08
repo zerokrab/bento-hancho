@@ -9,11 +9,11 @@ pub struct RequestStateLabels {
     pub state: String,
 }
 
-pub struct JobQueueMetrics {
+pub struct RequestQueueMetrics {
     pub request_state_counts: Family<RequestStateLabels, Gauge>,
 }
 
-impl JobQueueMetrics {
+impl RequestQueueMetrics {
     pub fn new(registry: &mut Registry) -> Self {
         let request_state_counts = Family::<RequestStateLabels, Gauge>::default();
         registry.register(

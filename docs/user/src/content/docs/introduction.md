@@ -13,18 +13,18 @@ requests across all of them.
 
 :::note
 The name comes from Japanese: a *hancho* (班長) is the technical lead of a small group or workstation.
-Hancho leads the Bento workers so your Broker doesn't have to.
+Hancho leads the Bento workers so your Broker doesn’t have to.
 :::
 
 ## Where it fits
 
 ```
 Broker
-  \u2514\u2500\u2500 Bento Hancho (Manager)
-        \u251c\u2500\u2500 Worker A  \u2192  Bento + GPU + MinIO
-        \u251c\u2500\u2500 Worker B  \u2192  Bento + GPU + MinIO
-        \u2514\u2500\u2500 Worker C  \u2192  Bento + GPU + MinIO
-                              \u2191
+  └── Bento Hancho (Manager)
+        ├── Worker A  →  Bento + GPU + MinIO
+        ├── Worker B  →  Bento + GPU + MinIO
+        └── Worker C  →  Bento + GPU + MinIO
+                              ↑
                          Shared MinIO (S3)
 ```
 
@@ -42,13 +42,13 @@ Your Broker sees a single Bento endpoint. Hancho handles the rest.
 | **Manager** | The host running `bento-hancho`. Receives requests from the Broker, coordinates workers. |
 | **Worker** | A registered Bento instance. Executes proof jobs and reports results back to the Manager. |
 | **Request** | A proof request from the Broker. Assigned a Hancho UUID; tracked end-to-end. |
-| **Job** | The actual Bento job created on a Worker. Bento's UUID is used internally. |
+| **Job** | The actual Bento job created on a Worker. Bento’s UUID is used internally. |
 
 ## What it gives you
 
 - **Scale out** — add workers to increase throughput. The Broker sends one request; Hancho decides which worker runs it.
 - **Reliability** — failed jobs are retried on a different worker automatically (default: 3 attempts).
-- **Drop-in compatibility** — Hancho's API is a superset of the Bento REST API. No Broker changes required.
+- **Drop-in compatibility** — Hancho’s API is a superset of the Bento REST API. No Broker changes required.
 - **Observability** — Prometheus metrics exposed at `/metrics` on the Manager.
 
 ## How a request flows
@@ -60,4 +60,4 @@ Your Broker sees a single Bento endpoint. Hancho handles the rest.
 5. On success, Hancho caches the result and returns it to the Broker
 6. On failure, Hancho retries on another Worker (if attempts remain)
 
-[Get started with the Quickstart \u2192](/quickstart/)
+[Get started with the Quickstart →](/quickstart/)

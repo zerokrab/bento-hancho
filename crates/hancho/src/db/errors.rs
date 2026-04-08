@@ -1,4 +1,4 @@
-use crate::db::types::{BentoUuid, JobRequestId};
+use crate::db::types::{BentoUuid, ProofRequestId};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -18,14 +18,14 @@ pub enum HanchoDbErr {
     #[error("SQL Pool timed out {0}")]
     SqlPoolTimedOut(sqlx::Error),
 
-    #[error("Job request {0} not found")]
-    JobRequestNotFound(JobRequestId),
+    #[error("Proof request {0} not found")]
+    ProofRequestNotFound(ProofRequestId),
 
     #[error("Worker job {0} not found")]
     WorkerJobNotFound(BentoUuid),
 
-    #[error("Duplicate job id {0}")]
-    DuplicateJobRequestId(JobRequestId),
+    #[error("Duplicate proof request id {0}")]
+    DuplicateProofRequestId(ProofRequestId),
 
     #[error("Worker {0} not found")]
     WorkerNotFound(String),

@@ -10,7 +10,7 @@ use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 use workflow_common::CompressType;
 
-pub type JobRequestId = String;
+pub type ProofRequestId = String;
 pub type BentoUuid = String;
 pub type WorkerId = String;
 
@@ -31,25 +31,25 @@ impl std::fmt::Display for ProofType {
 
 /// Inbound request for a proof.
 #[derive(sqlx::FromRow, PartialEq, Debug)]
-pub struct JobRequest {
-    pub id: JobRequestId,
+pub struct ProofRequest {
+    pub id: ProofRequestId,
     pub user_id: String,
     pub state: BentoJobState,
     pub created_at: DateTime<Utc>,
     pub last_updated: Option<DateTime<Utc>>,
     pub retries: u32,
     pub proof_type: ProofType,
-    pub params: JobParams,
-    pub status: JobStatus,
+    pub params: ProofRequestParams,
+    pub status: ProofRequestStatus,
 }
 
-impl JobRequest {
+impl ProofRequest {
     pub fn from_row(row: &SqliteRow) -> Self {
         let raw_job_params: String = row.get("params");
         let raw_job_status: String = row.get("status");
 
-        let job_params: JobParams = serde_json::from_str(&raw_job_params).unwrap();
-        let job_status: JobStatus = serde_json::from_str(&raw_job_status).unwrap();
+        let job_params: ProofRequestParams = serde_json::from_str(&raw_job_params).unwrap();
+        let job_status: ProofRequestStatus = serde_json::from_str(&raw_job_status).unwrap();
 
         let proof_type = match row.get("proof_type") {
             "Stark" => ProofType::Stark,
@@ -72,7 +72,7 @@ impl JobRequest {
 }
 
 #[derive(PartialEq, Debug, Serialize, Deserialize)]
-pub enum JobParams {
+pub enum ProofRequestParams {
     Stark {
         image_id: String,
         input_id: String,
@@ -86,7 +86,7 @@ pub enum JobParams {
     },
 }
 
-impl Display for JobParams {
+impl Display for ProofRequestParams {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stark {
@@ -120,7 +120,7 @@ pub struct ExecStats {
 pub struct WorkerJobEntry {
     pub id: BentoUuid,
     pub worker_id: WorkerId,
-    pub request_id: JobRequestId,
+    pub request_id: ProofRequestId,
     pub state: BentoJobState,
     pub created_at: DateTime<Utc>,
     pub expected_by: Option<DateTime<Utc>>,
@@ -220,7 +220,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for BentoJobState {
 }
 
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
-pub enum JobStatus {
+pub enum ProofRequestStatus {
     Stark {
         status: BentoJobState,
         receipt_url: Option<String>,
@@ -236,7 +236,7 @@ pub enum JobStatus {
     },
 }
 
-impl JobStatus {
+impl ProofRequestStatus {
     // Returns the contained BentoJobState.
     // Yes, status == state, blame bento.
     pub fn status(&self) -> BentoJobState {
@@ -246,7 +246,7 @@ impl JobStatus {
     }
 }
 
-impl From<SessionStatusRes> for JobStatus {
+impl From<SessionStatusRes> for ProofRequestStatus {
     fn from(value: SessionStatusRes) -> Self {
         Self::Stark {
             status: BentoJobState::from(value.status),
@@ -259,7 +259,7 @@ impl From<SessionStatusRes> for JobStatus {
     }
 }
 
-impl From<SnarkStatusRes> for JobStatus {
+impl From<SnarkStatusRes> for ProofRequestStatus {
     fn from(value: SnarkStatusRes) -> Self {
         Self::Snark {
             status: BentoJobState::from(value.status),

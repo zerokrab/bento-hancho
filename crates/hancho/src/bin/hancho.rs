@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use hancho::api;
 use hancho::db::HanchoSQLiteDB;
-use hancho::job_queue::JobQueue;
 use hancho::metrics::Metrics;
+use hancho::request_queue::RequestQueue;
 use hancho::worker::api::ProductionBentoApiFactory;
 use hancho::worker_registry::WorkerRegistry;
 use std::sync::Arc;
@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
         .await?,
     );
 
-    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, args.max_retries));
+    let job_queue = Arc::new(RequestQueue::new(db.clone(), registry_tx, args.max_retries));
 
     job_queue.clone().start_monitor(queue_rx);
     worker_registry.clone().start_monitor(registry_rx);

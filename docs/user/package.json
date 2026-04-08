@@ -1,16 +1,15 @@
-     1|{
-     2|  "name": "bento-hancho-docs",
-     3|  "type": "module",
-     4|  "version": "0.0.1",
-     5|  "scripts": {
-     6|    "dev": "astro dev",
-     7|    "build": "astro build",
-     8|    "preview": "astro preview"
-     9|  },
-    10|  "dependencies": {
-    11|    "astro": "^5.5.0",
-    12|    "@astrojs/starlight": "^0.37.0",
-    13|    "zod": "^3.25.0"
-    14|  }
-    15|}
-    16|
+{
+  "name": "bento-hancho-docs",
+  "type": "module",
+  "version": "0.0.1",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "astro": "^5.5.0",
+    "@astrojs/starlight": "^0.37.0",
+    "zod": "^3.25.0"
+  }
+}

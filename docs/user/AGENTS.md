@@ -25,9 +25,8 @@ docs/user/
   astro.config.mjs              # Starlight config: sidebar, logo, fonts, social links
   package.json                  # astro + @astrojs/starlight + zod (pinned v3)
   tsconfig.json
-  content.config.ts             # UNUSED — Astro looks in src/ (see below)
   src/
-    content.config.ts           # REAL content config — defines the docs collection
+    content.config.ts           # Content collection config (Astro 5 requires this in src/)
     content/docs/               # All content pages (.md files)
       introduction.md
       quickstart.md
@@ -77,8 +76,8 @@ with `Cannot read properties of undefined (reading '_zod')`. The `package.json` 
 `"zod": "^3.25.0"` to prevent this. Do not remove or bump this constraint.
 
 ### content.config.ts location
-Astro 5 reads `src/content.config.ts`. The file at `docs/user/content.config.ts`
-(project root) is NOT used. Always edit `src/content.config.ts`.
+Astro 5 reads `src/content.config.ts`. Always edit that file, not any config at
+the project root.
 
 ### social config format
 Starlight 0.29+ uses array format:
@@ -86,6 +85,11 @@ Starlight 0.29+ uses array format:
 social: [{ icon: 'github', label: 'GitHub', href: '...' }]
 ```
 Older versions (0.28.x) used object format: `{ github: 'url' }`. Don't mix them.
+
+### draft: false is required in frontmatter
+All content pages must include `draft: false` in frontmatter. Starlight 0.37 filters
+out pages where `data.draft !== false` in production builds — pages without this field
+are excluded and cause `slug does not exist` errors in the sidebar config.
 
 ## Brand tokens (custom.css)
 

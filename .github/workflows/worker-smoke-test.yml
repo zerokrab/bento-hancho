@@ -1,0 +1,76 @@
+name: Worker - Smoke Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-smoke-test.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-smoke-test.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOST_VERSION: "3.2.6"
+
+jobs:
+  smoke-test:
+    name: Worker Smoke Test
+    runs-on: [self-hosted, linux, x64, rust]
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install zstd (if not present)
+        run: zstd --version || sudo apt-get install -y zstd
+
+      - name: Download gost binary
+        run: |
+          curl -fL -o ./gost \
+            https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/gost_${{ env.GOST_VERSION }}_linux_amd64v3
+          chmod +x ./gost
+
+      - name: Build bundle tarball
+        run: |
+          mkdir -p testing/fileserver testing/worker-storage
+          LATEST_VERSION=$(date +%s)
+          tar -caf testing/fileserver/${LATEST_VERSION}.tar.zst -C bundle .
+          echo "${LATEST_VERSION}" > testing/fileserver/latest
+
+      - name: Start worker stack
+        env:
+          TS_AUTH_KEY: ${{ secrets.TS_AUTH_KEY }}
+          SKIP_R0_INIT: "true"
+        run: |
+          docker compose -f ./testing/docker-compose.yml up -d --build
+
+      - name: Wait for worker to become healthy
+        run: |
+          echo "Polling http://localhost:8081/health for up to 5 minutes..."
+          for i in $(seq 1 60); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health || true)
+            if [[ "$STATUS" == "200" ]]; then
+              echo "Worker is healthy (attempt $i)"
+              exit 0
+            fi
+            echo "Attempt $i: status=$STATUS, retrying in 5s..."
+            sleep 5
+          done
+          echo "Worker did not become healthy within 5 minutes"
+          exit 1
+
+      - name: Dump logs and tear down
+        if: always()
+        run: |
+          docker compose -f ./testing/docker-compose.yml logs --tail=200 || true
+          docker compose -f ./testing/docker-compose.yml down -v || true

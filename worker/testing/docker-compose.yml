@@ -1,21 +1,19 @@
 services:
   fileserver:
     image: nginx:alpine
-    ports:
-      - "8080:80"
     volumes:
       - ./fileserver:/usr/share/nginx/html:ro
 
   hancho-worker:
     build:
-      context: .
+      context: ..
       dockerfile: ./docker/worker.dockerfile
     depends_on:
       - fileserver
     volumes:
-      - ./testing/worker-storage:/storage
+      - ./worker-storage:/storage
     ports:
-      - "5432:5432"
+      - "8081:8081"
     deploy:
       resources:
         reservations:
@@ -29,9 +27,10 @@ services:
       - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
       - HOST_ENV=staging
       - HOST_PLATFORM=local
-      - TS_AUTH_KEY=***
+      - TS_AUTH_KEY=${TS_AUTH_KEY}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
+      - SKIP_R0_INIT=${SKIP_R0_INIT:-false}
 
 volumes:
   hancho-worker-test:

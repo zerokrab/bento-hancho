@@ -9,4 +9,4 @@ compatibility_date = "2024-09-23"
 # using the same bucket that worker-bundle-upload.yml uploads to (secrets.R2_BUCKET).
 [[r2_buckets]]
 binding = "BUNDLES_BUCKET"
-bucket_name = "bento-hancho-bundles"
+bucket_name = "hancho-worker"

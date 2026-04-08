@@ -25,6 +25,10 @@ docs/user/
   astro.config.mjs              # Starlight config: sidebar, logo, fonts, social links
   package.json                  # astro + @astrojs/starlight + zod (pinned v3)
   tsconfig.json
+  wrangler.toml                 # CF Pages project config + R2 binding declaration
+  functions/
+    bundles/
+      [[catchall]].ts           # Pages Function: proxies /bundles/** from R2 (bundles/ prefix)
   src/
     content.config.ts           # Content collection config (Astro 5 requires this in src/)
     content/docs/               # All content pages (.md files)
@@ -99,6 +103,41 @@ zerokrab palette applied via Starlight CSS custom properties:
 - `--sl-color-text`: `#b8ffda` (soft green text)
 - Headings: Orbitron 700 (Google Fonts)
 - Body: Inter (Google Fonts)
+
+## R2 Bundles Function
+
+The Pages Function at `functions/bundles/[[catchall]].ts` serves objects from the
+existing R2 bucket at the URL path `/bundles/**`.
+
+### How it works
+- CF Pages deploys any `functions/` directory alongside the static build output.
+  The `[[catchall]]` double-bracket greedy segment matches any path under `/bundles/`,
+  including filenames with dots (`.tar.zst`) or nested paths.
+- URL path `/bundles/foo.tar.zst` → R2 key `bundles/foo.tar.zst`. The function
+  prepends the `bundles/` prefix to match the key layout used by the
+  `worker-bundle-upload.yml` workflow (objects are uploaded to `bundles/<version>.tar.zst`
+  and `bundles/latest` in the bucket).
+- The function reads from the `BUNDLES_BUCKET` R2 binding, forwards HTTP metadata
+  (Content-Type, ETag, etc.), and sets a 1-hour cache header.
+- 404 is returned if the key does not exist in the bucket.
+
+### Wiring up the R2 binding
+The bucket already exists — it is the same one configured in `worker-bundle-upload.yml`
+via `secrets.R2_BUCKET`. You only need to add the binding in the CF dashboard once:
+
+CF dashboard → Pages → `bento-hancho-docs` → Settings → Functions → R2 bucket bindings
+- Variable name: `BUNDLES_BUCKET`
+- R2 bucket: (the bucket named in `secrets.R2_BUCKET`)
+
+The `wrangler.toml` `bucket_name` field is only used for local dev (`wrangler pages dev`);
+the dashboard binding takes precedence in production.
+
+### Files uploaded by the workflow
+The `worker-bundle-upload.yml` workflow uploads two objects per run:
+- `bundles/<short-sha>-<timestamp>.tar.zst` — the versioned tarball
+- `bundles/latest` — plain text file containing the version tag of the latest upload
+
+Both are accessible at `https://hancho.zerokrab.com/bundles/<key>`.
 
 ## Deployment
 

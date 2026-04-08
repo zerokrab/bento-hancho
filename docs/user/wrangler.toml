@@ -1,0 +1,8 @@
+name = "bento-hancho-docs"
+pages_build_output_dir = "dist"
+compatibility_date = "2024-09-23"
+
+# R2 binding for the bundles bucket.
+[[r2_buckets]]
+binding = "BUNDLES_BUCKET"
+bucket_name = "hancho-worker"

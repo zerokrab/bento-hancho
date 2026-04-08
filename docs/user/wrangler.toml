@@ -3,10 +3,6 @@ pages_build_output_dir = "dist"
 compatibility_date = "2024-09-23"
 
 # R2 binding for the bundles bucket.
-# bucket_name here is used for local development only (wrangler pages dev).
-# For the deployed Pages project the binding is configured in the CF dashboard
-# under Pages -> bento-hancho-docs -> Settings -> Functions -> R2 bucket bindings,
-# using the same bucket that worker-bundle-upload.yml uploads to (secrets.R2_BUCKET).
 [[r2_buckets]]
 binding = "BUNDLES_BUCKET"
 bucket_name = "hancho-worker"

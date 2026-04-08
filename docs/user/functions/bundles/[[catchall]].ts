@@ -21,8 +21,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("etag", object.httpEtag);
-  // Allow caching at the edge and in browsers for 1 hour
-  headers.set("cache-control", "public, max-age=3600, s-maxage=3600");
 
   return new Response(object.body, { headers });
 };

@@ -1,6 +1,6 @@
 pub use crate::api::AppState;
 use crate::api::errors::AppError;
-use crate::db::types::JobStatus;
+use crate::db::types::ProofRequestStatus;
 use crate::worker_registry::WorkerRegistryErr;
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -294,7 +294,7 @@ async fn stark_status(
 
     let status = state.job_queue.get_request_status(&job_id).await?;
 
-    if let JobStatus::Stark {
+    if let ProofRequestStatus::Stark {
         status,
         receipt_url,
         error_msg,
@@ -462,7 +462,7 @@ async fn blake3_groth16_status(
         .await
         .context("Failed to get job status")?;
 
-    if let JobStatus::Snark {
+    if let ProofRequestStatus::Snark {
         status,
         output,
         error_msg,
@@ -494,7 +494,7 @@ async fn groth16_status(
         .await
         .context("Failed to get job status")?;
 
-    if let JobStatus::Snark {
+    if let ProofRequestStatus::Snark {
         status,
         output,
         error_msg,

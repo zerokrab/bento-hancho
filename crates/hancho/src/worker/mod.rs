@@ -3,10 +3,10 @@ pub mod errors;
 
 use crate::db::HanchoSQLiteDB;
 use crate::db::types::{
-    BentoJobState, ExecStats, JobParams, JobRequestId, WorkerId, WorkerJobEntry,
+    BentoJobState, ExecStats, ProofRequestId, ProofRequestParams, WorkerId, WorkerJobEntry,
 };
-use crate::job_queue::JobQueueMsg;
 use crate::metrics::worker::WorkerMetrics;
+use crate::request_queue::RequestQueueMsg;
 use crate::worker::api::BentoAPI;
 use crate::worker::errors::WorkerErr;
 use anyhow::{Context, Result, anyhow};
@@ -90,7 +90,7 @@ pub struct Worker {
     pub cfg: RwLock<WorkerConfig>,
     pub bento_client: Arc<dyn BentoAPI>,
     db: Arc<HanchoSQLiteDB>,
-    job_updates: Sender<JobQueueMsg>,
+    job_updates: Sender<RequestQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
     monitor_cancel: Mutex<Option<CancellationToken>>,
     timeout_multiplier: f64,
@@ -102,7 +102,7 @@ impl Worker {
         id: &WorkerId,
         cfg: &WorkerConfig,
         db: Arc<HanchoSQLiteDB>,
-        job_updates: Sender<JobQueueMsg>,
+        job_updates: Sender<RequestQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
         timeout_multiplier: f64,
         bento_client: Arc<dyn BentoAPI>,
@@ -188,7 +188,7 @@ impl Worker {
                         .update_worker_job_state(&job.id, BentoJobState::Failed)
                         .await?;
                     self.job_updates
-                        .send(JobQueueMsg::JobTimeout(job.request_id.clone()))
+                        .send(RequestQueueMsg::JobTimeout(job.request_id.clone()))
                         .await?;
                 }
             }
@@ -196,9 +196,9 @@ impl Worker {
                 tracing::debug!("Job completed, marking done",);
 
                 let exec_stats = self.bento_client.get_taskdb_exec_stats(&job.id).await?;
-                let request = self.db.get_job_request(&job.request_id).await?;
+                let request = self.db.get_proof_request(&job.request_id).await?;
 
-                if let JobParams::Stark {
+                if let ProofRequestParams::Stark {
                     image_id, input_id, ..
                 } = request.params
                 {
@@ -223,7 +223,7 @@ impl Worker {
                     .await?;
 
                 self.job_updates
-                    .send(JobQueueMsg::JobSucceeded(
+                    .send(RequestQueueMsg::JobSucceeded(
                         job.request_id.clone(),
                         status_update,
                     ))
@@ -234,7 +234,7 @@ impl Worker {
                 }
             }
             Ok(BentoJobState::Failed) => {
-                let request = self.db.get_job_request(&job.request_id).await?;
+                let request = self.db.get_proof_request(&job.request_id).await?;
 
                 let status_update = self
                     .bento_client
@@ -248,7 +248,7 @@ impl Worker {
                     .await?;
 
                 self.job_updates
-                    .send(JobQueueMsg::JobFailed(
+                    .send(RequestQueueMsg::JobFailed(
                         job.request_id.clone(),
                         Some(status_update),
                     ))
@@ -261,17 +261,17 @@ impl Worker {
                         self.db
                             .update_worker_job_state(&job.id, BentoJobState::Failed)
                             .await?;
-                        JobQueueMsg::JobFailed(job.request_id.clone(), None)
+                        RequestQueueMsg::JobFailed(job.request_id.clone(), None)
                     }
-                    WorkerErr::TaskDbSqlxErr(_) => JobQueueMsg::WorkerOffline(self.id.clone()),
+                    WorkerErr::TaskDbSqlxErr(_) => RequestQueueMsg::WorkerOffline(self.id.clone()),
                     WorkerErr::BentoApiConnectionFailed => {
-                        JobQueueMsg::WorkerOffline(self.id.clone())
+                        RequestQueueMsg::WorkerOffline(self.id.clone())
                     }
                     _ => {
                         self.db
                             .update_worker_job_state(&job.id, BentoJobState::Failed)
                             .await?;
-                        JobQueueMsg::JobFailed(job.request_id.clone(), None)
+                        RequestQueueMsg::JobFailed(job.request_id.clone(), None)
                     }
                 };
 
@@ -282,12 +282,12 @@ impl Worker {
     }
 
     #[instrument(skip(self), name = "", fields(worker_id = self.id.clone(), request_id = request_id.clone()))]
-    pub async fn run_job(&self, request_id: &JobRequestId) -> Result<(), WorkerErr> {
+    pub async fn run_job(&self, request_id: &ProofRequestId) -> Result<(), WorkerErr> {
         tracing::debug!("Starting new job");
-        let request = self.db.get_job_request(request_id).await?;
+        let request = self.db.get_proof_request(request_id).await?;
 
         let (bento_job_id, expected_by) = match request.params {
-            JobParams::Stark {
+            ProofRequestParams::Stark {
                 image_id,
                 input_id,
                 assumptions,
@@ -330,7 +330,7 @@ impl Worker {
                 )
             }
 
-            JobParams::Snark {
+            ProofRequestParams::Snark {
                 session_id,
                 compression,
             } => {
@@ -399,7 +399,7 @@ fn compute_expected_completion(
 mod tests {
     use super::*;
     use crate::db::HanchoSQLiteDB;
-    use crate::db::types::{BentoJobState, BentoUuid, ExecStats, JobStatus};
+    use crate::db::types::{BentoJobState, BentoUuid, ExecStats, ProofRequestStatus};
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{
@@ -413,7 +413,10 @@ mod tests {
     use tokio::sync::mpsc::Receiver;
     use workflow_common::CompressType;
 
-    async fn init_worker_db(db: Arc<HanchoSQLiteDB>, tx: Sender<JobQueueMsg>) -> Result<Worker> {
+    async fn init_worker_db(
+        db: Arc<HanchoSQLiteDB>,
+        tx: Sender<RequestQueueMsg>,
+    ) -> Result<Worker> {
         let id = WorkerId::from("worker1");
         let worker_config = WorkerConfig {
             api_url: "".to_string(),
@@ -443,8 +446,8 @@ mod tests {
         pool: SqlitePool,
     ) -> Result<(
         Arc<HanchoSQLiteDB>,
-        Sender<JobQueueMsg>,
-        Receiver<JobQueueMsg>,
+        Sender<RequestQueueMsg>,
+        Receiver<RequestQueueMsg>,
         Arc<Worker>,
     )> {
         init_logger();
@@ -549,9 +552,9 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(
             update,
-            JobQueueMsg::JobSucceeded(
+            RequestQueueMsg::JobSucceeded(
                 request.id.clone(),
-                JobStatus::Stark {
+                ProofRequestStatus::Stark {
                     status: BentoJobState::Succeeded,
                     receipt_url: None,
                     error_msg: None,
@@ -598,9 +601,9 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(
             update,
-            JobQueueMsg::JobFailed(
+            RequestQueueMsg::JobFailed(
                 request.id.clone(),
-                Some(JobStatus::Stark {
+                Some(ProofRequestStatus::Stark {
                     status: BentoJobState::Failed,
                     receipt_url: None,
                     error_msg: None,
@@ -652,7 +655,7 @@ mod tests {
         worker.refresh_jobs().await?;
         tracing::info!("Waiting for job update...");
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, JobQueueMsg::JobTimeout(request.id.clone()));
+        assert_eq!(update, RequestQueueMsg::JobTimeout(request.id.clone()));
 
         Ok(())
     }
@@ -687,7 +690,7 @@ mod tests {
 
         let update = rx.recv().await.unwrap();
 
-        assert_eq!(update, JobQueueMsg::WorkerOffline(worker.id.clone()));
+        assert_eq!(update, RequestQueueMsg::WorkerOffline(worker.id.clone()));
 
         Ok(())
     }
@@ -877,7 +880,7 @@ mod tests {
         worker.clone().refresh_jobs().await?;
 
         let update = rx.recv().await.unwrap();
-        assert_eq!(update, JobQueueMsg::WorkerOffline(worker.id.clone()));
+        assert_eq!(update, RequestQueueMsg::WorkerOffline(worker.id.clone()));
 
         Ok(())
     }
@@ -905,7 +908,7 @@ mod tests {
         let update = rx.recv().await.unwrap();
         assert_eq!(
             update,
-            JobQueueMsg::JobFailed(request.id.clone(), None),
+            RequestQueueMsg::JobFailed(request.id.clone(), None),
             "InternalErr arm must send JobFailed with no status"
         );
 

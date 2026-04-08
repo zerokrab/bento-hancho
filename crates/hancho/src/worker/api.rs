@@ -1,4 +1,4 @@
-use crate::db::types::{BentoJobState, BentoUuid, JobStatus, ProofType, WorkerId};
+use crate::db::types::{BentoJobState, BentoUuid, ProofRequestStatus, ProofType, WorkerId};
 use crate::metrics::worker::{WorkerMetrics, sqlx_execute_with_metrics};
 use crate::worker::WorkerConfig;
 use crate::worker::errors::WorkerErr;
@@ -49,7 +49,7 @@ pub trait BentoAPI: Send + Sync + 'static {
         job_id: &BentoUuid,
         user_id: &str,
         proof_type: ProofType,
-    ) -> Result<JobStatus>;
+    ) -> Result<ProofRequestStatus>;
     async fn get_taskdb_job_state(&self, job_id: &BentoUuid) -> Result<BentoJobState, WorkerErr>;
     async fn get_taskdb_exec_stats(&self, job_id: &BentoUuid) -> Result<ExecutorResp, WorkerErr>;
     async fn ping(&self) -> Result<(), WorkerErr>;
@@ -310,7 +310,7 @@ impl BentoAPI for BentoClient {
         job_id: &BentoUuid,
         user_id: &str,
         proof_type: ProofType,
-    ) -> Result<JobStatus> {
+    ) -> Result<ProofRequestStatus> {
         match proof_type {
             ProofType::Stark => {
                 let status = self.get_stark_job_status(job_id, user_id).await?;

@@ -1,6 +1,6 @@
-use crate::job_queue::JobQueue;
 use crate::metrics::Metrics;
 use crate::metrics::api::RequestLabels;
+use crate::request_queue::RequestQueue;
 use crate::worker_registry::WorkerRegistry;
 use anyhow::Context;
 use axum::{
@@ -52,7 +52,7 @@ pub struct ApiArgs {
 
 pub struct AppState {
     s3_client: S3Client,
-    job_queue: Arc<JobQueue>,
+    job_queue: Arc<RequestQueue>,
     worker_registry: Arc<WorkerRegistry>,
     metrics: Arc<Metrics>,
     s3_external_url: Option<url::Url>,
@@ -61,7 +61,7 @@ pub struct AppState {
 impl AppState {
     pub async fn new(
         args: &ApiArgs,
-        job_queue: Arc<JobQueue>,
+        job_queue: Arc<RequestQueue>,
         worker_registry: Arc<WorkerRegistry>,
         metrics: Arc<Metrics>,
     ) -> anyhow::Result<Arc<Self>> {
@@ -97,7 +97,7 @@ impl AppState {
     }
     #[cfg(test)]
     pub(crate) async fn new_for_test(
-        job_queue: Arc<JobQueue>,
+        job_queue: Arc<RequestQueue>,
         worker_registry: Arc<WorkerRegistry>,
         metrics: Arc<Metrics>,
     ) -> Arc<Self> {
@@ -124,7 +124,7 @@ impl AppState {
 
 pub async fn run(
     args: &ApiArgs,
-    job_queue: Arc<JobQueue>,
+    job_queue: Arc<RequestQueue>,
     worker_registry: Arc<WorkerRegistry>,
     metrics: Arc<Metrics>,
 ) -> anyhow::Result<()> {

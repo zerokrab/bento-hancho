@@ -1,9 +1,9 @@
 use crate::db::HanchoSQLiteDB;
 use crate::db::errors::HanchoDbErr;
-use crate::db::types::{JobRequestId, WorkerId};
-use crate::job_queue::JobQueueMsg;
+use crate::db::types::{ProofRequestId, WorkerId};
 use crate::metrics::Metrics;
 use crate::metrics::worker::WorkerMetrics;
+use crate::request_queue::RequestQueueMsg;
 use crate::worker::api::{BentoAPI, BentoApiFactory};
 use crate::worker::errors::WorkerErr;
 use crate::worker::{Worker, WorkerConfig, WorkerState};
@@ -24,7 +24,7 @@ pub struct WorkerRegistry {
     pub workers: WorkerMap,
     worker_poll_interval_secs: u64,
     timeout_multiplier: f64,
-    queue_tx: Sender<JobQueueMsg>,
+    queue_tx: Sender<RequestQueueMsg>,
     metrics: Option<Arc<WorkerMetrics>>,
     bento_factory: Arc<dyn BentoApiFactory>,
 }
@@ -33,7 +33,7 @@ pub struct WorkerRegistry {
 pub struct WorkerStats {
     pub id: WorkerId,
     pub cfg: WorkerConfig,
-    pub running_jobs: Vec<JobRequestId>,
+    pub running_jobs: Vec<ProofRequestId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,13 +41,13 @@ pub struct WorkerInfo {
     pub id: WorkerId,
     pub config: WorkerConfig,
     pub is_online: bool,
-    pub running_jobs: Vec<JobRequestId>,
+    pub running_jobs: Vec<ProofRequestId>,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum WorkerRegistryMsg {
     // Initiate a job to fulfill the request on an available worker.
-    RunJob(JobRequestId),
+    RunJob(ProofRequestId),
     // Mark a worker as `Offline`, don't allocate future jobs
     DeregisterWorker(WorkerId),
 }
@@ -108,7 +108,7 @@ impl WorkerRegistry {
         db: Arc<HanchoSQLiteDB>,
         worker_poll_interval_secs: u64,
         timeout_multiplier: f64,
-        queue_tx: Sender<JobQueueMsg>,
+        queue_tx: Sender<RequestQueueMsg>,
         metrics: Option<Arc<WorkerMetrics>>,
         bento_factory: Arc<dyn BentoApiFactory>,
     ) -> Result<Self, WorkerRegistryErr> {
@@ -377,12 +377,12 @@ impl WorkerRegistry {
     #[cfg(test)]
     pub(crate) async fn allocate_job_for_test(
         &self,
-        request_id: &JobRequestId,
+        request_id: &ProofRequestId,
     ) -> Result<(), WorkerRegistryErr> {
         self.allocate_job(request_id).await
     }
 
-    async fn allocate_job(&self, request_id: &JobRequestId) -> Result<(), WorkerRegistryErr> {
+    async fn allocate_job(&self, request_id: &ProofRequestId) -> Result<(), WorkerRegistryErr> {
         if self.workers.read().await.is_empty() {
             return Err(WorkerRegistryErr::NoWorkersOnline);
         }
@@ -454,7 +454,7 @@ mod tests {
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::{MockBentoApiFactory, MockBentoClient};
     use crate::test_helpers::{
-        init_job_request, init_worker_db, init_worker_job, init_worker_registry,
+        init_proof_request, init_worker_db, init_worker_job, init_worker_registry,
     };
     use crate::worker::errors::WorkerErr;
     use anyhow::Result;
@@ -566,7 +566,7 @@ mod tests {
         let (worker1_id, _) = init_worker_registry(1, &registry).await?;
         let (worker2_id, _) = init_worker_registry(2, &registry).await?;
 
-        init_job_request("request1", db.clone()).await?;
+        init_proof_request("request1", db.clone()).await?;
         init_worker_job(
             &worker1_id,
             &String::from("request1"),
@@ -586,7 +586,7 @@ mod tests {
 
         init_worker_job(
             &worker1_id,
-            &JobRequestId::from("request1"),
+            &ProofRequestId::from("request1"),
             &mock_uuid!(2),
             db.clone(),
             None,
@@ -594,7 +594,7 @@ mod tests {
         .await?;
         init_worker_job(
             &worker2_id,
-            &JobRequestId::from("request1"),
+            &ProofRequestId::from("request1"),
             &mock_uuid!(3),
             db.clone(),
             None,
@@ -737,10 +737,10 @@ mod tests {
     async fn allocate_job_returns_no_workers_online_when_empty(pool: SqlitePool) -> Result<()> {
         let (registry, db) = make_registry(&pool).await?;
 
-        init_job_request("req1", db.clone()).await?;
+        init_proof_request("req1", db.clone()).await?;
 
         let err = registry
-            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .allocate_job_for_test(&ProofRequestId::from("req1"))
             .await
             .expect_err("expected NoWorkersOnline");
 
@@ -770,11 +770,11 @@ mod tests {
             ));
         }
 
-        init_job_request("req1", db.clone()).await?;
+        init_proof_request("req1", db.clone()).await?;
 
         // allocate_job should swallow the error and deregister the worker.
         registry
-            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .allocate_job_for_test(&ProofRequestId::from("req1"))
             .await?;
 
         // Worker must be removed from the in-memory map.
@@ -811,11 +811,11 @@ mod tests {
                 Some(WorkerErr::TaskDbSqlxErr(sqlx::Error::RowNotFound));
         }
 
-        init_job_request("req1", db.clone()).await?;
+        init_proof_request("req1", db.clone()).await?;
 
         // allocate_job should swallow the error and deregister the worker.
         registry
-            .allocate_job_for_test(&JobRequestId::from("req1"))
+            .allocate_job_for_test(&ProofRequestId::from("req1"))
             .await?;
 
         // Worker must be gone from in-memory map.
@@ -883,10 +883,10 @@ mod tests {
         let (w2_id, _) = init_worker_registry(2, &registry).await?;
 
         // Give worker1 one running job.
-        init_job_request("req1", db.clone()).await?;
+        init_proof_request("req1", db.clone()).await?;
         init_worker_job(
             &w1_id,
-            &JobRequestId::from("req1"),
+            &ProofRequestId::from("req1"),
             &mock_uuid!(1),
             db.clone(),
             None,
@@ -966,10 +966,10 @@ mod tests {
 
         let (w1_id, w1_cfg) = init_worker_registry(1, &registry).await?;
 
-        init_job_request("req1", db.clone()).await?;
+        init_proof_request("req1", db.clone()).await?;
         init_worker_job(
             &w1_id,
-            &JobRequestId::from("req1"),
+            &ProofRequestId::from("req1"),
             &mock_uuid!(1),
             db.clone(),
             None,

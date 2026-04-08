@@ -3,8 +3,7 @@ mod common;
 use crate::common::{setup_test, wait_for_terminal_state};
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes};
-use hancho::db::types::BentoUuid;
-use hancho::db::types::{BentoJobState, JobStatus};
+use hancho::db::types::{BentoJobState, BentoUuid, ProofRequestStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::test_helpers::init_worker_registry;
@@ -92,7 +91,7 @@ async fn test_retry_failed_state_job() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Succeeded,
             receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
@@ -177,7 +176,7 @@ async fn test_retry_on_bento_connection_fail() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Succeeded,
             receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
@@ -356,7 +355,7 @@ async fn test_max_retries_fail_permanently() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Failed,
             receipt_url: None,
             error_msg: Some("worker error".to_string()),
@@ -370,7 +369,7 @@ async fn test_max_retries_fail_permanently() -> Result<()> {
     assert_eq!(jobs.len(), 3);
     assert!(jobs.iter().all(|j| j.state == BentoJobState::Failed));
 
-    let request = ctx.db.get_job_request(&request_id).await?;
+    let request = ctx.db.get_proof_request(&request_id).await?;
     assert_eq!(request.state, BentoJobState::Failed);
 
     Ok(())

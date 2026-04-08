@@ -1,7 +1,7 @@
 use anyhow::Context;
 use hancho::db::HanchoSQLiteDB;
-use hancho::db::types::{BentoJobState, JobRequestId};
-use hancho::job_queue::JobQueue;
+use hancho::db::types::{BentoJobState, ProofRequestId};
+use hancho::request_queue::RequestQueue;
 use hancho::test_helpers::bento_api_mock::MockBentoApiFactory;
 use hancho::worker_registry::WorkerRegistry;
 use sqlx::SqlitePool;
@@ -25,7 +25,7 @@ pub fn init_logger(filter: &str) {
 
 pub struct TestContext {
     pub worker_registry: Arc<WorkerRegistry>,
-    pub job_queue: Arc<JobQueue>,
+    pub job_queue: Arc<RequestQueue>,
     pub db: Arc<HanchoSQLiteDB>,
     pub completion: Arc<tokio::sync::Notify>,
 }
@@ -53,7 +53,7 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
         .await?,
     );
 
-    let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, 3));
+    let job_queue = Arc::new(RequestQueue::new(db.clone(), registry_tx, 3));
 
     let completion = Arc::new(tokio::sync::Notify::new());
 
@@ -74,8 +74,8 @@ pub async fn setup_test() -> anyhow::Result<TestContext> {
 }
 
 pub async fn wait_for_terminal_state(
-    request_id: &JobRequestId,
-    job_queue: Arc<JobQueue>,
+    request_id: &ProofRequestId,
+    job_queue: Arc<RequestQueue>,
     completion: Arc<tokio::sync::Notify>,
 ) -> anyhow::Result<BentoJobState> {
     tokio::time::timeout(Duration::from_secs(TEST_TIMEOUT_SECS), async {

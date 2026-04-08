@@ -1,6 +1,7 @@
 use crate::db::HanchoSQLiteDB;
 use crate::db::types::{
-    BentoJobState, BentoUuid, JobParams, JobRequest, JobRequestId, JobStatus, ProofType, WorkerId,
+    BentoJobState, BentoUuid, ProofRequest, ProofRequestId, ProofRequestParams, ProofRequestStatus,
+    ProofType, WorkerId,
 };
 use crate::worker::WorkerConfig;
 use crate::worker_registry::WorkerRegistry;
@@ -54,20 +55,20 @@ pub async fn init_worker_registry(
     Ok((worker_id, config))
 }
 
-pub async fn init_job_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<JobRequest> {
-    init_stark_job_request(id, "", "", false, db).await
+pub async fn init_proof_request(id: &str, db: Arc<HanchoSQLiteDB>) -> Result<ProofRequest> {
+    init_stark_proof_request(id, "", "", false, db).await
 }
 
 /// Insert a Stark job request with explicit `image_id`, `input_id`, and
 /// `exec_only` flag. All other fields are fixed test defaults.
-pub async fn init_stark_job_request(
+pub async fn init_stark_proof_request(
     id: &str,
     image_id: &str,
     input_id: &str,
     exec_only: bool,
     db: Arc<HanchoSQLiteDB>,
-) -> Result<JobRequest> {
-    let request = JobRequest {
+) -> Result<ProofRequest> {
+    let request = ProofRequest {
         id: id.to_string(),
         user_id: String::new(),
         state: BentoJobState::Running,
@@ -75,14 +76,14 @@ pub async fn init_stark_job_request(
         last_updated: None,
         retries: 0,
         proof_type: ProofType::Stark,
-        params: JobParams::Stark {
+        params: ProofRequestParams::Stark {
             image_id: image_id.to_string(),
             input_id: input_id.to_string(),
             assumptions: Json::default(),
             exec_only,
             exec_cycle_limit: None,
         },
-        status: JobStatus::Stark {
+        status: ProofRequestStatus::Stark {
             status: BentoJobState::Running,
             receipt_url: None,
             error_msg: None,
@@ -92,19 +93,19 @@ pub async fn init_stark_job_request(
         },
     };
 
-    db.insert_job_request(&request).await?;
+    db.insert_proof_request(&request).await?;
 
     Ok(request)
 }
 
 /// Insert a Snark job request. All other fields are fixed test defaults.
-pub async fn init_snark_job_request(
+pub async fn init_snark_proof_request(
     id: &str,
     session_id: &str,
     compression: CompressType,
     db: Arc<HanchoSQLiteDB>,
-) -> Result<JobRequest> {
-    let request = JobRequest {
+) -> Result<ProofRequest> {
+    let request = ProofRequest {
         id: id.to_string(),
         user_id: String::new(),
         state: BentoJobState::Running,
@@ -112,25 +113,25 @@ pub async fn init_snark_job_request(
         last_updated: None,
         retries: 0,
         proof_type: ProofType::Snark,
-        params: JobParams::Snark {
+        params: ProofRequestParams::Snark {
             session_id: session_id.to_string(),
             compression,
         },
-        status: JobStatus::Snark {
+        status: ProofRequestStatus::Snark {
             status: BentoJobState::Running,
             output: None,
             error_msg: None,
         },
     };
 
-    db.insert_job_request(&request).await?;
+    db.insert_proof_request(&request).await?;
 
     Ok(request)
 }
 
 pub async fn init_worker_job(
     worker_id: &WorkerId,
-    request_id: &JobRequestId,
+    request_id: &ProofRequestId,
     job_id: &BentoUuid,
     db: Arc<HanchoSQLiteDB>,
     expected_by: Option<DateTime<Utc>>,
@@ -341,7 +342,7 @@ pub mod bento_api_mock {
             _job_id: &BentoUuid,
             _user_id: &str,
             proof_type: ProofType,
-        ) -> Result<JobStatus> {
+        ) -> Result<ProofRequestStatus> {
             match proof_type {
                 ProofType::Stark => {
                     let mut map = self.stark_statuses.lock().await;

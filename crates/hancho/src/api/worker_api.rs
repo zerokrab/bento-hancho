@@ -77,9 +77,9 @@ mod tests {
     use crate::api::{AppState, capture_http_request_metrics, rest_api, worker_api};
     use crate::db::HanchoSQLiteDB;
     use crate::db::types::WorkerId;
-    use crate::job_queue::JobQueue;
     use crate::metrics::Metrics;
     use crate::metrics::api::RequestLabels;
+    use crate::request_queue::RequestQueue;
     use crate::test_helpers::bento_api_mock::MockBentoApiFactory;
     use crate::test_helpers::init_logger;
     use crate::worker::WorkerConfig;
@@ -93,7 +93,7 @@ mod tests {
 
     async fn setup_stack(
         pool: SqlitePool,
-    ) -> anyhow::Result<(Arc<HanchoSQLiteDB>, Arc<WorkerRegistry>, Arc<JobQueue>)> {
+    ) -> anyhow::Result<(Arc<HanchoSQLiteDB>, Arc<WorkerRegistry>, Arc<RequestQueue>)> {
         let db = Arc::new(HanchoSQLiteDB::from(&pool)?);
 
         let (queue_tx, queue_rx) = tokio::sync::mpsc::channel(100);
@@ -110,7 +110,7 @@ mod tests {
             )
             .await?,
         );
-        let job_queue = Arc::new(JobQueue::new(db.clone(), registry_tx, 3));
+        let job_queue = Arc::new(RequestQueue::new(db.clone(), registry_tx, 3));
 
         job_queue.clone().start_monitor(queue_rx);
         worker_registry.clone().start_monitor(registry_rx);
@@ -119,7 +119,7 @@ mod tests {
     }
 
     async fn test_app(
-        job_queue: Arc<JobQueue>,
+        job_queue: Arc<RequestQueue>,
         worker_registry: Arc<WorkerRegistry>,
     ) -> axum::Router {
         let metrics = Arc::new(Metrics::new());
@@ -128,7 +128,7 @@ mod tests {
     }
 
     async fn test_app_with_metrics_middleware(
-        job_queue: Arc<JobQueue>,
+        job_queue: Arc<RequestQueue>,
         worker_registry: Arc<WorkerRegistry>,
         metrics: Arc<Metrics>,
     ) -> axum::Router {

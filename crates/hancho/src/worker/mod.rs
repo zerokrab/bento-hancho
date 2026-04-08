@@ -403,7 +403,7 @@ mod tests {
     use crate::mock_uuid;
     use crate::test_helpers::bento_api_mock::MockBentoClient;
     use crate::test_helpers::{
-        init_job_request, init_logger, init_snark_job_request, init_stark_job_request,
+        init_logger, init_proof_request, init_snark_proof_request, init_stark_proof_request,
         init_worker_job,
     };
     use crate::worker::api::BentoAPI;
@@ -524,7 +524,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
@@ -573,7 +573,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
@@ -622,7 +622,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(
             &worker.id,
             &request.id,
@@ -665,7 +665,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(
             &worker.id,
             &request.id,
@@ -704,7 +704,8 @@ mod tests {
         let (db, _, _, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_stark_job_request("request1", "img1", "inp1", true, db.clone()).await?;
+        let request =
+            init_stark_proof_request("request1", "img1", "inp1", true, db.clone()).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
         bento_api.set_next_job_id(&job_id).await;
@@ -739,7 +740,7 @@ mod tests {
         .await?;
 
         let request =
-            init_stark_job_request("request1", &image_id, &input_id, false, db.clone()).await?;
+            init_stark_proof_request("request1", &image_id, &input_id, false, db.clone()).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
         bento_api.set_next_job_id(&job_id).await;
@@ -760,7 +761,7 @@ mod tests {
         let (db, _, _, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_stark_job_request(
+        let request = init_stark_proof_request(
             "request1",
             "img-no-stats",
             "inp-no-stats",
@@ -789,7 +790,7 @@ mod tests {
         let job_id: BentoUuid = mock_uuid!(1);
 
         let request =
-            init_snark_job_request("request1", "session1", CompressType::Groth16, db.clone())
+            init_snark_proof_request("request1", "session1", CompressType::Groth16, db.clone())
                 .await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
@@ -810,7 +811,8 @@ mod tests {
     async fn run_job_propagates_api_error(pool: SqlitePool) -> Result<()> {
         let (db, _, _, worker) = init_test(pool).await?;
 
-        let request = init_stark_job_request("request1", "img1", "inp1", false, db.clone()).await?;
+        let request =
+            init_stark_proof_request("request1", "img1", "inp1", false, db.clone()).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
         bento_api
@@ -869,7 +871,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);
@@ -892,7 +894,7 @@ mod tests {
         let (db, _, mut rx, worker) = init_test(pool).await?;
         let job_id: BentoUuid = mock_uuid!(1);
 
-        let request = init_job_request("request1", db.clone()).await?;
+        let request = init_proof_request("request1", db.clone()).await?;
         init_worker_job(&worker.id, &request.id, &job_id, db.clone(), None).await?;
 
         let bento_api = MockBentoClient::from_dyn_bento(&worker.bento_client);

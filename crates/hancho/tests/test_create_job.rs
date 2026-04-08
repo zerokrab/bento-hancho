@@ -3,7 +3,7 @@ mod common;
 use crate::common::{setup_test, wait_for_terminal_state};
 use anyhow::Result;
 use bonsai_sdk::responses::{ProofReq, SessionStatusRes, SnarkReq, SnarkStatusRes};
-use hancho::db::types::{BentoJobState, BentoUuid, JobStatus};
+use hancho::db::types::{BentoJobState, BentoUuid, ProofRequestStatus};
 use hancho::mock_uuid;
 use hancho::test_helpers::bento_api_mock::MockBentoClient;
 use hancho::test_helpers::init_worker_registry;
@@ -60,7 +60,7 @@ async fn test_create_stark_job() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Succeeded,
             receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
@@ -148,7 +148,7 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Succeeded,
             receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
@@ -174,7 +174,7 @@ async fn test_create_stark_job_exec_only() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Stark {
+        ProofRequestStatus::Stark {
             status: BentoJobState::Succeeded,
             receipt_url: Some("http://receipt".to_string()),
             error_msg: None,
@@ -238,7 +238,7 @@ async fn test_create_snark_job() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Snark {
+        ProofRequestStatus::Snark {
             status: BentoJobState::Succeeded,
             output: Some("http://receipt".to_string()),
             error_msg: None,
@@ -294,7 +294,7 @@ async fn test_create_snark_blake3_job() -> Result<()> {
 
     assert_eq!(
         status,
-        JobStatus::Snark {
+        ProofRequestStatus::Snark {
             status: BentoJobState::Succeeded,
             output: Some("http://receipt".to_string()),
             error_msg: None,

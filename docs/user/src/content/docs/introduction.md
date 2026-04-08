@@ -3,6 +3,8 @@ title: Introduction
 description: What Bento Hancho is, where it fits in the Boundless stack, and how it works.
 ---
 
+import { Card } from '@astrojs/starlight/components';
+
 ## What is Bento Hancho?
 
 Bento Hancho is a middleware layer that enables **horizontal scaling of Bento proving infrastructure**.
@@ -10,10 +12,10 @@ A single Bento instance is constrained to one host (or a very low-latency networ
 ceiling — it sits between your Broker and multiple independent Bento instances, coordinating proof
 requests across all of them.
 
-<Info>
-  The name comes from Japanese: a *hancho* (班長) is the technical lead of a small group or workstation.
-  Hancho leads the Bento workers so your Broker doesn't have to.
-</Info>
+:::note
+The name comes from Japanese: a *hancho* (班長) is the technical lead of a small group or workstation.
+Hancho leads the Bento workers so your Broker doesn't have to.
+:::
 
 ## Where it fits
 
@@ -37,7 +39,7 @@ Your Broker sees a single Bento endpoint. Hancho handles the rest.
 ## Key concepts
 
 | Term | Meaning |
-|------|----------|
+|------|---------|
 | **Manager** | The host running `bento-hancho`. Receives requests from the Broker, coordinates workers. |
 | **Worker** | A registered Bento instance. Executes proof jobs and reports results back to the Manager. |
 | **Request** | A proof request from the Broker. Assigned a Hancho UUID; tracked end-to-end. |
@@ -59,6 +61,6 @@ Your Broker sees a single Bento endpoint. Hancho handles the rest.
 5. On success, Hancho caches the result and returns it to the Broker
 6. On failure, Hancho retries on another Worker (if attempts remain)
 
-<Card title="Get started" icon="rocket" href="/quickstart">
-  Deploy Hancho and submit your first proof in under 15 minutes.
+<Card title="Get started" icon="rocket">
+  [Deploy Hancho and submit your first proof →](/quickstart)
 </Card>

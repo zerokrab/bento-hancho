@@ -1,8 +1,8 @@
 services:
   fileserver:
-    image: nginx:alpine
-    volumes:
-      - ./fileserver:/usr/share/nginx/html:ro
+    build:
+      context: ./fileserver
+      dockerfile: ../Dockerfile.fileserver
 
   hancho-worker:
     build:
@@ -11,7 +11,7 @@ services:
     depends_on:
       - fileserver
     volumes:
-      - ./worker-storage:/storage
+      - hancho-worker-storage:/storage
     ports:
       - "8081:8081"
     deploy:
@@ -34,3 +34,4 @@ services:
 
 volumes:
   hancho-worker-test:
+  hancho-worker-storage:

@@ -42,7 +42,7 @@ jobs:
 
       - name: Build bundle tarball
         run: |
-          mkdir -p testing/fileserver testing/worker-storage
+          mkdir -p testing/fileserver
           LATEST_VERSION=$(date +%s)
           tar -caf testing/fileserver/${LATEST_VERSION}.tar.zst -C bundle .
           echo "${LATEST_VERSION}" > testing/fileserver/latest

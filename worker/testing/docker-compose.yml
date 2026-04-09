@@ -1,8 +1,30 @@
 services:
+  # Downloads artifact tarballs into the r0-cache volume on first run.
+  # Subsequent runs skip downloads (URL-keyed sentinel files).
+  cache-warmer:
+    image: alpine:3
+    volumes:
+      - r0-artifact-cache:/cache
+    environment:
+      - GROTH16_ARTIFACTS_URL=${GROTH16_ARTIFACTS_URL}
+      - BLAKE3_ARTIFACTS_URL=${BLAKE3_ARTIFACTS_URL}
+      - BENTO_BINARY_URL=${BENTO_BINARY_URL}
+    entrypoint: ["/bin/sh", "/cache-warmer.sh"]
+    configs:
+      - source: cache_warmer_script
+        target: /cache-warmer.sh
+        mode: 0755
+    restart: "no"
+
+  # Serves bundle tarball (baked in at build time) and artifact tarballs
+  # (from the persistent r0-cache volume).
   fileserver:
-    build:
-      context: ./fileserver
-      dockerfile: ../Dockerfile.fileserver
+    image: hancho-worker-fileserver:ci
+    volumes:
+      - r0-artifact-cache:/usr/share/nginx/html/artifacts:ro
+    depends_on:
+      cache-warmer:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost/latest"]
       interval: 5s
@@ -30,15 +52,21 @@ services:
               capabilities: [ gpu ]
     environment:
       - BUNDLES_URL=http://fileserver:80
-      - GROTH16_ARTIFACTS_URL=http://fileserver:80/groth16_artifacts.tar.zst
-      - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
+      - GROTH16_ARTIFACTS_URL=http://fileserver:80/artifacts/groth16_artifacts.tar.zst
+      - BLAKE3_ARTIFACTS_URL=http://fileserver:80/artifacts/blake3_groth16_artifacts.tar.xz
+      - BENTO_BINARY_URL=http://fileserver:80/artifacts/bento-bundle-linux-amd64.tar.gz
       - HOST_ENV=staging
       - HOST_PLATFORM=local
       - TS_AUTH_KEY=${TS_AUTH_KEY}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
-      - SKIP_R0_INIT=${SKIP_R0_INIT:-false}
+
+configs:
+  cache_warmer_script:
+    file: ./cache-warmer.sh
 
 volumes:
   hancho-worker-test:
   hancho-worker-storage:
+  r0-artifact-cache:
+    name: hancho-r0-artifact-cache

@@ -18,6 +18,9 @@ concurrency:
 
 env:
   GOST_VERSION: "3.2.6"
+  GROTH16_ARTIFACTS_URL: "https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/groth16_artifacts.tar.zst"
+  BLAKE3_ARTIFACTS_URL: "https://staging-signal-artifacts.beboundless.xyz/v3/proving/blake3_groth16_artifacts.tar.xz"
+  BENTO_BINARY_URL: "https://github.com/boundless-xyz/boundless/releases/download/bento-v1.4.0/bento-bundle-linux-amd64.tar.gz"
 
 jobs:
   smoke-test:
@@ -40,24 +43,33 @@ jobs:
             https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/gost_${{ env.GOST_VERSION }}_linux_amd64v3
           chmod +x ./gost
 
-      - name: Build bundle tarball
+      - name: Build bundle tarball into fileserver staging dir
         run: |
-          mkdir -p testing/fileserver
+          mkdir -p testing/fileserver-staging
           LATEST_VERSION=$(date +%s)
-          tar -caf testing/fileserver/${LATEST_VERSION}.tar.zst -C bundle .
-          echo "${LATEST_VERSION}" > testing/fileserver/latest
+          tar -caf testing/fileserver-staging/${LATEST_VERSION}.tar.zst -C bundle .
+          echo "${LATEST_VERSION}" > testing/fileserver-staging/latest
+
+      - name: Build fileserver image (bakes bundle tarball in via docker build)
+        run: |
+          docker build \
+            -f testing/Dockerfile.fileserver \
+            -t hancho-worker-fileserver:ci \
+            testing/fileserver-staging
 
       - name: Start worker stack
         env:
           TS_AUTH_KEY: ${{ secrets.TS_AUTH_KEY }}
-          SKIP_R0_INIT: "true"
+          GROTH16_ARTIFACTS_URL: ${{ env.GROTH16_ARTIFACTS_URL }}
+          BLAKE3_ARTIFACTS_URL: ${{ env.BLAKE3_ARTIFACTS_URL }}
+          BENTO_BINARY_URL: ${{ env.BENTO_BINARY_URL }}
         run: |
-          docker compose -f ./testing/docker-compose.yml up -d --build
+          docker compose -f ./testing/docker-compose.yml up -d --no-build
 
       - name: Wait for worker to become healthy
         run: |
-          echo "Polling http://localhost:8081/health for up to 5 minutes..."
-          for i in $(seq 1 60); do
+          echo "Polling http://localhost:8081/health for up to 2 minutes..."
+          for i in $(seq 1 24); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health || true)
             if [[ "$STATUS" == "200" ]]; then
               echo "Worker is healthy (attempt $i)"
@@ -66,11 +78,11 @@ jobs:
             echo "Attempt $i: status=$STATUS, retrying in 5s..."
             sleep 5
           done
-          echo "Worker did not become healthy within 5 minutes"
+          echo "Worker did not become healthy within 2 minutes"
           exit 1
 
       - name: Dump logs and tear down
         if: always()
         run: |
           docker compose -f ./testing/docker-compose.yml logs --tail=200 || true
-          docker compose -f ./testing/docker-compose.yml down -v || true
+          docker compose -f ./testing/docker-compose.yml down || true

@@ -8,5 +8,6 @@ recipe.json
 docs/plans/
 tmp/
 worker/testing/fileserver/
+worker/testing/fileserver-staging/
 worker/testing/worker-storage/
 worker/gost

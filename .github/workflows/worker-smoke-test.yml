@@ -31,6 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Free up disk space
+        run: |
+          docker image prune -af
+          docker container prune -f
+          docker builder prune -af
+
       - name: Install zstd (if not present)
         run: zstd --version || sudo apt-get install -y zstd
 

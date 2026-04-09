@@ -22,7 +22,7 @@ env:
 jobs:
   smoke-test:
     name: Worker Smoke Test
-    runs-on: [self-hosted, linux, x64, rust]
+    runs-on: [self-hosted, linux, x64, rust, gpu]
     timeout-minutes: 15
     defaults:
       run:

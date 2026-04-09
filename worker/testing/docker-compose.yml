@@ -1,51 +1,38 @@
 services:
-  # Downloads and extracts groth16+blake3 artifacts into the persistent
-  # r0-extracted volume. URL-keyed sentinels skip extraction on warm runs.
-  cache-warmer:
-    build:
-      context: .
-      dockerfile: Dockerfile.cache-warmer
-    volumes:
-      - r0-artifact-cache:/cache
-      - r0-extracted:/extracted
-    environment:
-      - GROTH16_ARTIFACTS_URL=${GROTH16_ARTIFACTS_URL}
-      - BLAKE3_ARTIFACTS_URL=${BLAKE3_ARTIFACTS_URL}
-    restart: "no"
-
-  # Copies groth16/blake3 URL sentinels from the artifacts volume into
-  # /storage/vars/ so init-r0.sh skips re-downloading them.
-  # /storage is ephemeral so this runs on every job.
-  init-storage:
-    image: alpine:3
-    volumes:
-      - r0-extracted:/artifacts:ro
-      - hancho-worker-storage:/storage
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        mkdir -p /storage/vars
-        cp /artifacts/.groth16_url /storage/vars/.groth16_url
-        cp /artifacts/.blake3_url  /storage/vars/.blake3_url
-        echo "Sentinel files seeded into /storage/vars/"
-    depends_on:
-      cache-warmer:
-        condition: service_completed_successfully
-    restart: "no"
-
-  # Serves bundle tarball (baked in at build time).
+  # Serves the bundle tarball. Image is pre-built by the workflow with the
+  # bundle tarball baked in (avoids bind mount with DooD runner setup).
   fileserver:
     image: hancho-worker-fileserver:ci
-    depends_on:
-      cache-warmer:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost/latest"]
       interval: 5s
       timeout: 3s
       retries: 3
       start_period: 2s
+
+  # Runs init-r0.sh against a persistent volume. Downloads and extracts
+  # r0 artifacts on first run; init-r0.sh's own URL-keyed skip logic makes
+  # subsequent runs instant. Uses the default URLs baked into init-r0.sh.
+  r0-init:
+    build:
+      context: ..
+      dockerfile: ./testing/Dockerfile.r0-init
+    volumes:
+      - r0-storage:/storage
+    restart: "no"
+
+  # Copies the r0-init volume into a fresh ephemeral volume so the worker
+  # starts with artifacts in place but all other storage state is clean.
+  storage-prep:
+    image: alpine:3
+    volumes:
+      - r0-storage:/src:ro
+      - worker-storage:/dst
+    entrypoint: ["/bin/sh", "-c", "cp -a /src/. /dst/"]
+    depends_on:
+      r0-init:
+        condition: service_completed_successfully
+    restart: "no"
 
   hancho-worker:
     build:
@@ -54,13 +41,10 @@ services:
     depends_on:
       fileserver:
         condition: service_healthy
-      init-storage:
+      storage-prep:
         condition: service_completed_successfully
     volumes:
-      # Ephemeral: tests the full storage initialization path each run.
-      - hancho-worker-storage:/storage
-      # Persistent: pre-extracted artifacts, mounted over /storage/artifacts.
-      - r0-extracted:/storage/artifacts
+      - worker-storage:/storage
     ports:
       - "8081:8081"
     deploy:
@@ -72,23 +56,17 @@ services:
               capabilities: [ gpu ]
     environment:
       - BUNDLES_URL=http://fileserver:80
-      - GROTH16_ARTIFACTS_URL=http://fileserver:80/groth16_artifacts.tar.zst
-      - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
-      - BENTO_BINARY_URL=${BENTO_BINARY_URL}
       - HOST_ENV=staging
       - HOST_PLATFORM=local
       - TS_AUTH_KEY=${TS_AUTH_KEY}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
+      - SKIP_R0_INIT=true
 
 volumes:
-  # Ephemeral: recreated each run to test fresh storage initialization.
-  hancho-worker-storage:
-  # Persistent: compressed artifact tarballs.
-  r0-artifact-cache:
+  # Persistent: pre-initialized r0 artifacts. Survives across runs.
+  r0-storage:
     external: true
-    name: hancho-r0-artifact-cache
-  # Persistent: extracted groth16+blake3 artifacts + URL sentinels.
-  r0-extracted:
-    external: true
-    name: hancho-r0-extracted
+    name: hancho-r0-storage
+  # Ephemeral: fresh copy of r0-storage per run.
+  worker-storage:

@@ -1,0 +1,5 @@
+FROM alpine:3
+RUN apk add --no-cache bash curl tar zstd xz
+COPY bundle/scripts/init-r0.sh /init-r0.sh
+RUN chmod +x /init-r0.sh
+ENTRYPOINT ["/bin/bash", "/init-r0.sh"]

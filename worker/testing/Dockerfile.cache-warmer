@@ -1,5 +1,0 @@
-FROM alpine:3
-RUN apk add --no-cache wget tar zstd xz
-COPY cache-warmer.sh /cache-warmer.sh
-RUN chmod +x /cache-warmer.sh
-ENTRYPOINT ["/bin/sh", "/cache-warmer.sh"]

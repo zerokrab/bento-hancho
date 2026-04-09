@@ -2,4 +2,7 @@ FROM alpine:3
 RUN apk add --no-cache bash curl tar zstd xz
 COPY bundle/scripts/init-r0.sh /init-r0.sh
 RUN chmod +x /init-r0.sh
+# init-r0.sh writes sentinels to /storage/vars/ and artifacts to /storage/artifacts/
+# and /storage/bin/ — create these so the script doesn't fail on first run.
+RUN mkdir -p /storage/vars /storage/artifacts /storage/bin
 ENTRYPOINT ["/bin/bash", "/init-r0.sh"]

@@ -3,13 +3,20 @@ services:
     build:
       context: ./fileserver
       dockerfile: ../Dockerfile.fileserver
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/latest"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 2s
 
   hancho-worker:
     build:
       context: ..
       dockerfile: ./docker/worker.dockerfile
     depends_on:
-      - fileserver
+      fileserver:
+        condition: service_healthy
     volumes:
       - hancho-worker-storage:/storage
     ports:

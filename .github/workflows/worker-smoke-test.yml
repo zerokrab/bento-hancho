@@ -26,7 +26,7 @@ jobs:
   smoke-test:
     name: Worker Smoke Test
     runs-on: [self-hosted, linux, x64, rust, gpu]
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: worker
@@ -57,9 +57,12 @@ jobs:
             -t hancho-worker-fileserver:ci \
             testing/fileserver-staging
 
-      - name: Ensure artifact cache volume exists
+      - name: Ensure persistent volumes exist
         run: |
           docker volume create hancho-r0-artifact-cache || true
+          docker volume create hancho-r0-extracted      || true
+          docker volume create hancho-r0-extracted-bin  || true
+          docker volume create hancho-worker-storage    || true
 
       - name: Start worker stack
         env:
@@ -72,8 +75,8 @@ jobs:
 
       - name: Wait for worker to become healthy
         run: |
-          echo "Polling http://localhost:8081/health for up to 5 minutes..."
-          for i in $(seq 1 60); do
+          echo "Polling http://localhost:8081/health for up to 10 minutes..."
+          for i in $(seq 1 120); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health || true)
             if [[ "$STATUS" == "200" ]]; then
               echo "Worker is healthy (attempt $i)"

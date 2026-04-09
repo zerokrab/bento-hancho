@@ -1,24 +1,23 @@
 services:
-  # Downloads artifact tarballs into the r0-cache volume on first run.
-  # Subsequent runs skip downloads (URL-keyed sentinel files).
+  # Downloads artifact tarballs and extracts them into the r0-extracted volume.
+  # URL-keyed sentinels mean subsequent runs skip all work instantly.
   cache-warmer:
     build:
       context: .
       dockerfile: Dockerfile.cache-warmer
     volumes:
       - r0-artifact-cache:/cache
+      - r0-extracted:/extracted
+      - r0-extracted-bin:/extracted-bin
     environment:
       - GROTH16_ARTIFACTS_URL=${GROTH16_ARTIFACTS_URL}
       - BLAKE3_ARTIFACTS_URL=${BLAKE3_ARTIFACTS_URL}
       - BENTO_BINARY_URL=${BENTO_BINARY_URL}
     restart: "no"
 
-  # Serves bundle tarball (baked in at build time) and artifact tarballs
-  # (from the persistent r0-cache volume).
+  # Serves bundle tarball (baked in at build time).
   fileserver:
     image: hancho-worker-fileserver:ci
-    volumes:
-      - r0-artifact-cache:/usr/share/nginx/html/artifacts:ro
     depends_on:
       cache-warmer:
         condition: service_completed_successfully
@@ -37,7 +36,13 @@ services:
       fileserver:
         condition: service_healthy
     volumes:
+      # Runtime state (postgres, redis, vars, logs, configs).
+      # Persistent so init-r0.sh URL sentinels survive across runs.
       - hancho-worker-storage:/storage
+      # Large extracted artifacts mounted over the storage sub-paths
+      # so they don't consume storage volume space.
+      - r0-extracted:/storage/artifacts
+      - r0-extracted-bin:/storage/bin
     ports:
       - "8081:8081"
     deploy:
@@ -49,18 +54,27 @@ services:
               capabilities: [ gpu ]
     environment:
       - BUNDLES_URL=http://fileserver:80
-      - GROTH16_ARTIFACTS_URL=http://fileserver:80/artifacts/groth16_artifacts.tar.zst
-      - BLAKE3_ARTIFACTS_URL=http://fileserver:80/artifacts/blake3_groth16_artifacts.tar.xz
-      - BENTO_BINARY_URL=http://fileserver:80/artifacts/bento-bundle-linux-amd64.tar.gz
       - HOST_ENV=staging
       - HOST_PLATFORM=local
       - TS_AUTH_KEY=${TS_AUTH_KEY}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
+      # GROTH16/BLAKE3/BENTO URLs are not passed — init-r0.sh is skipped
+      # because the artifacts are pre-extracted into /storage/artifacts and
+      # /storage/bin by the cache-warmer. Sentinels in /storage/vars/ ensure
+      # init-r0.sh sees them as already present.
+      - SKIP_R0_INIT=true
 
 volumes:
-  hancho-worker-test:
   hancho-worker-storage:
+    external: true
+    name: hancho-worker-storage
   r0-artifact-cache:
     external: true
     name: hancho-r0-artifact-cache
+  r0-extracted:
+    external: true
+    name: hancho-r0-extracted
+  r0-extracted-bin:
+    external: true
+    name: hancho-r0-extracted-bin

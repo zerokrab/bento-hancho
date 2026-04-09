@@ -46,10 +46,8 @@ jobs:
           LATEST_VERSION=$(date +%s)
           tar -caf testing/fileserver-staging/${LATEST_VERSION}.tar.zst -C bundle .
           echo "${LATEST_VERSION}" > testing/fileserver-staging/latest
-          docker build \
-            -f testing/Dockerfile.fileserver \
-            -t hancho-worker-fileserver:ci \
-            testing/fileserver-staging
+          printf 'FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n' \
+            | docker build -t hancho-worker-fileserver:ci -f- testing/fileserver-staging
 
       - name: Ensure r0 artifact cache volume exists
         run: docker volume create hancho-r0-storage || true

@@ -57,6 +57,10 @@ jobs:
             -t hancho-worker-fileserver:ci \
             testing/fileserver-staging
 
+      - name: Ensure artifact cache volume exists
+        run: |
+          docker volume create hancho-r0-artifact-cache || true
+
       - name: Start worker stack
         env:
           TS_AUTH_KEY: ${{ secrets.TS_AUTH_KEY }}

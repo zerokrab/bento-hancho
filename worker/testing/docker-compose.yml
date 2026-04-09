@@ -62,4 +62,5 @@ volumes:
   hancho-worker-test:
   hancho-worker-storage:
   r0-artifact-cache:
+    external: true
     name: hancho-r0-artifact-cache

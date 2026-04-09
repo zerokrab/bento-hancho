@@ -2,18 +2,15 @@ services:
   # Downloads artifact tarballs into the r0-cache volume on first run.
   # Subsequent runs skip downloads (URL-keyed sentinel files).
   cache-warmer:
-    image: alpine:3
+    build:
+      context: .
+      dockerfile: Dockerfile.cache-warmer
     volumes:
       - r0-artifact-cache:/cache
     environment:
       - GROTH16_ARTIFACTS_URL=${GROTH16_ARTIFACTS_URL}
       - BLAKE3_ARTIFACTS_URL=${BLAKE3_ARTIFACTS_URL}
       - BENTO_BINARY_URL=${BENTO_BINARY_URL}
-    entrypoint: ["/bin/sh", "/cache-warmer.sh"]
-    configs:
-      - source: cache_warmer_script
-        target: /cache-warmer.sh
-        mode: 0755
     restart: "no"
 
   # Serves bundle tarball (baked in at build time) and artifact tarballs
@@ -60,10 +57,6 @@ services:
       - TS_AUTH_KEY=${TS_AUTH_KEY}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
-
-configs:
-  cache_warmer_script:
-    file: ./cache-warmer.sh
 
 volumes:
   hancho-worker-test:

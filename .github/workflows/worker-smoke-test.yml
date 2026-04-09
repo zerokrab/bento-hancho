@@ -64,7 +64,7 @@ jobs:
           BLAKE3_ARTIFACTS_URL: ${{ env.BLAKE3_ARTIFACTS_URL }}
           BENTO_BINARY_URL: ${{ env.BENTO_BINARY_URL }}
         run: |
-          docker compose -f ./testing/docker-compose.yml up -d --no-build
+          docker compose -f ./testing/docker-compose.yml up -d --build
 
       - name: Wait for worker to become healthy
         run: |

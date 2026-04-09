@@ -61,8 +61,6 @@ jobs:
         run: |
           docker volume create hancho-r0-artifact-cache || true
           docker volume create hancho-r0-extracted      || true
-          docker volume create hancho-r0-extracted-bin  || true
-          docker volume create hancho-worker-storage    || true
 
       - name: Start worker stack
         env:

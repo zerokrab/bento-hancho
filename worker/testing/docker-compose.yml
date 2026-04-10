@@ -28,7 +28,7 @@ services:
     volumes:
       - r0-storage:/src:ro
       - worker-storage:/dst
-    entrypoint: ["/bin/sh", "-c", "cp -a /src/. /dst/"]
+    entrypoint: ["/bin/sh", "-c", "rm -rf /dst/* /dst/.[!.]* 2>/dev/null; cp -a /src/. /dst/"]
     depends_on:
       r0-init:
         condition: service_completed_successfully

@@ -60,7 +60,7 @@ jobs:
 
       - name: Start worker stack
         env:
-          TS_AUTH_KEY: ${{ secrets.TS_AUTH_KEY }}
+          TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
         run: |
           docker compose -f ./testing/docker-compose.yml up -d --build
 

@@ -79,7 +79,28 @@ jobs:
           echo "Worker did not become healthy within 10 minutes"
           exit 1
 
-      - name: Dump logs and tear down
+      - name: Collect worker service logs
+        if: always()
+        run: |
+          # Create a stopped container with the worker-storage volume mounted,
+          # then docker cp extracts the logs to the runner's local filesystem
+          # (docker cp works client-side, so it lands in the runner container).
+          docker create --name log-extractor \
+            -v testing_worker-storage:/storage:ro \
+            alpine:3
+          mkdir -p /tmp/worker-logs
+          docker cp log-extractor:/storage/logs/. /tmp/worker-logs/ || true
+          docker rm log-extractor
+
+      - name: Upload worker service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-logs-${{ github.run_id }}
+          path: /tmp/worker-logs/
+          if-no-files-found: warn
+
+      - name: Dump compose logs and tear down
         if: always()
         run: |
           docker compose -f ./testing/docker-compose.yml logs --tail=200 || true

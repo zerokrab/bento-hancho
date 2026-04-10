@@ -18,6 +18,7 @@ concurrency:
 
 env:
   GOST_VERSION: "3.2.6"
+  TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
 
 jobs:
   smoke-test:
@@ -59,8 +60,6 @@ jobs:
         run: docker volume create hancho-r0-storage || true
 
       - name: Start worker stack
-        env:
-          TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
         run: |
           docker compose -f ./testing/docker-compose.yml up -d --build
 

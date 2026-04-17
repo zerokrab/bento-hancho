@@ -150,8 +150,7 @@ jobs:
             -v ./testing/bench-suite:/data:ro \
             -e BENTO_API_URL=http://hancho-manager:8081 \
             -e RUST_LOG=debug \
-            ${{ env.BENTO_BENCH_IMAGE }} \
-            /app/bento-bench run --data-dir=/data
+            ${{ env.BENTO_BENCH_IMAGE }}
 
       - name: Collect worker service logs
         if: always()

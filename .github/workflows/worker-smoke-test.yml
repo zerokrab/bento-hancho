@@ -25,6 +25,8 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
+  BENTO_BENCH_REPO: "https://github.com/zerokrab/bento-bench.git"
+  BENCH_SUITE_URL: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
 
 jobs:
   smoke-test:
@@ -118,6 +120,36 @@ jobs:
           done
           echo "Worker did not register within 2 minutes"
           exit 1
+
+      # --- bento-bench: end-to-end job submission ---
+
+      - name: Clone bento-bench and build image
+        run: |
+          git clone --depth 1 "$BENTO_BENCH_REPO" /tmp/bento-bench
+          docker build -t bento-bench:ci /tmp/bento-bench
+
+      - name: Download benchmark suite
+        run: |
+          mkdir -p /tmp/bench-data
+          curl -sL "$BENCH_SUITE_URL" | tar -xv --zstd -C /tmp/bench-data
+          echo "Suite contents:"
+          ls -la /tmp/bench-data/
+          cat /tmp/bench-data/manifest.json || true
+
+      - name: Run bento-bench (exec-only STARK)
+        run: |
+          # Get the docker network that the compose stack is using
+          NETWORK=$(docker inspect testing-hancho-manager-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
+          echo "Using docker network: $NETWORK"
+          
+          echo "Running bento-bench exec-only against hancho-manager..."
+          docker run --rm \
+            --network "$NETWORK" \
+            -v /tmp/bench-data:/data:ro \
+            -e BENTO_API_URL=http://hancho-manager:8081 \
+            -e RUST_LOG=info \
+            bento-bench:ci \
+            /app/bento-bench run --data-dir=/data --exec-only
 
       - name: Collect worker service logs
         if: always()

@@ -137,14 +137,6 @@ jobs:
       - name: Pull bento-bench image
         run: docker pull ${{ env.BENTO_BENCH_IMAGE }}
 
-      - name: Download benchmark suite
-        run: |
-          mkdir -p /tmp/bench-data
-          curl -sL "$BENCH_SUITE_URL" | tar -xv --zstd -C /tmp/bench-data
-          echo "Suite contents:"
-          ls -la /tmp/bench-data/
-          cat /tmp/bench-data/manifest.json || true
-
       - name: Run bento-bench (exec-only STARK)
         run: |
           # Get the docker network that the compose stack is using
@@ -154,11 +146,11 @@ jobs:
           echo "Running bento-bench exec-only against hancho-manager..."
           docker run --rm \
             --network "$NETWORK" \
-            -v /tmp/bench-data:/data:ro \
+            -v ./testing/bench-suite:/data:ro \
             -e BENTO_API_URL=http://hancho-manager:8081 \
-            -e RUST_LOG=info \
+            -e RUST_LOG=debug \
             ${{ env.BENTO_BENCH_IMAGE }} \
-            /app/bento-bench run --data-dir=/data --exec-only
+            /app/bento-bench run --data-dir=/data
 
       - name: Collect worker service logs
         if: always()

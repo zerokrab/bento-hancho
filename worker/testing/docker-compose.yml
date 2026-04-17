@@ -1,4 +1,61 @@
 services:
+  # --- Hancho Manager (Rust binary) ---
+  # Listens on 8081, accepts worker registration at PUT /workers/:id
+  hancho-manager:
+    build:
+      context: ../../
+      dockerfile: Dockerfile
+    command:
+      - --db-path=/data/hancho.db
+      - --bind-addr=0.0.0.0:8081
+      - --s3-bucket=workflow
+      - --s3-access-key=admin
+      - --s3-secret-key=admin12345
+      - --s3-url=http://minio:9000
+      - --s3-region=us-east-1
+    volumes:
+      - hancho-manager-data:/data
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # --- MinIO (S3-compatible storage) ---
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=admin
+      - MINIO_ROOT_PASSWORD=admin12345
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # Creates the S3 bucket that hancho-manager expects
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set myminio http://minio:9000 admin admin12345 &&
+      mc mb myminio/workflow || true
+      "
+    restart: "no"
+
+  # --- Worker services ---
+
   # Serves the bundle tarball. Image is pre-built by the workflow with the
   # bundle tarball baked in (avoids bind mount with DooD runner setup).
   fileserver:
@@ -39,6 +96,8 @@ services:
       context: ..
       dockerfile: ./docker/worker.dockerfile
     depends_on:
+      hancho-manager:
+        condition: service_healthy
       fileserver:
         condition: service_healthy
       storage-prep:
@@ -47,6 +106,7 @@ services:
       - worker-storage:/storage
     ports:
       - "8081:8081"
+      - "15432:15432"
     deploy:
       resources:
         reservations:
@@ -58,12 +118,20 @@ services:
       - BUNDLES_URL=http://fileserver:80
       - HOST_ENV=staging
       - HOST_PLATFORM=local
-      - TS_AUTH_KEY=${TS_AUTH_KEY}
+      - TS_AUTH_KEY=${TS_AUTH_KEY:-}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
       - SKIP_R0_INIT=true
+      # Direct Docker-network URLs for manager (bypasses gost/Tailscale)
+      - HANCHO_MANAGER_URL=http://hancho-manager:8081
+      - WORKER_API_URL=http://hancho-worker:8081
+      - WORKER_TASKDB_URL=postgresql://worker:password@hancho-worker:15432/taskdb
 
 volumes:
+  # Hancho manager SQLite DB
+  hancho-manager-data:
+  # MinIO data
+  minio-data:
   # Persistent: pre-initialized r0 artifacts. Survives across runs.
   r0-storage:
     external: true

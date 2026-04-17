@@ -4,3 +4,4 @@ testing/
 README.md
 .github
 crates/hancho/tests
+worker/

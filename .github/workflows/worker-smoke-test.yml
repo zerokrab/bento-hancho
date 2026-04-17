@@ -5,11 +5,17 @@ on:
     branches: [main]
     paths:
       - 'worker/**'
+      - 'crates/hancho/**'
+      - 'Cargo.*'
+      - 'Dockerfile'
       - '.github/workflows/worker-smoke-test.yml'
   pull_request:
     branches: [main]
     paths:
       - 'worker/**'
+      - 'crates/hancho/**'
+      - 'Cargo.*'
+      - 'Dockerfile'
       - '.github/workflows/worker-smoke-test.yml'
 
 concurrency:
@@ -24,7 +30,7 @@ jobs:
   smoke-test:
     name: Worker Smoke Test
     runs-on: [self-hosted, linux, x64, rust, gpu]
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: worker
@@ -59,9 +65,24 @@ jobs:
       - name: Ensure r0 artifact cache volume exists
         run: docker volume create hancho-r0-storage || true
 
-      - name: Start worker stack
+      - name: Start stack (manager + worker)
         run: |
           docker compose -f ./testing/docker-compose.yml up -d --build
+
+      - name: Wait for hancho-manager to be healthy
+        run: |
+          echo "Waiting for hancho-manager health check (up to 2 minutes)..."
+          for i in $(seq 1 24); do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' testing-hancho-manager-1 2>/dev/null || echo "unknown")
+            if [[ "$STATUS" == "healthy" ]]; then
+              echo "Hancho-manager is healthy (attempt $i)"
+              exit 0
+            fi
+            echo "Attempt $i: health=$STATUS, retrying in 5s..."
+            sleep 5
+          done
+          echo "Hancho-manager did not become healthy within 2 minutes"
+          exit 1
 
       - name: Wait for worker to become healthy
         run: |
@@ -73,11 +94,29 @@ jobs:
               echo "Worker is healthy (attempt $i)"
               exit 0
             fi
-            docker-compose -f ./testing/docker-compose.yml ps
+            docker compose -f ./testing/docker-compose.yml ps
             echo "Attempt $i: status=$STATUS, retrying in 5s..."
             sleep 5
           done
           echo "Worker did not become healthy within 10 minutes"
+          exit 1
+
+      - name: Verify worker registered with hancho-manager
+        run: |
+          echo "Checking worker registration at hancho-manager..."
+          # Wait up to 2 minutes for the registration to happen
+          for i in $(seq 1 24); do
+            WORKERS=$(docker exec testing-hancho-manager-1 \
+              curl -sf http://localhost:8081/workers 2>/dev/null || echo "[]")
+            if echo "$WORKERS" | grep -q '"id"'; then
+              echo "Worker is registered with manager!"
+              echo "$WORKERS"
+              exit 0
+            fi
+            echo "Attempt $i: no workers registered yet, retrying in 5s..."
+            sleep 5
+          done
+          echo "Worker did not register within 2 minutes"
           exit 1
 
       - name: Collect worker service logs
@@ -106,4 +145,4 @@ jobs:
         run: |
           docker compose -f ./testing/docker-compose.yml logs --tail=200 || true
           docker compose -f ./testing/docker-compose.yml down || true
-          docker volume rm testing_worker-storage || true
+          docker volume rm testing_worker-storage testing_hancho-manager-data testing_minio-data || true

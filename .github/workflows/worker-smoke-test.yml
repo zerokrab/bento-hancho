@@ -35,12 +35,21 @@ jobs:
     timeout-minutes: 45
     permissions:
       packages: read
+      contents: read
     defaults:
       run:
         working-directory: worker
 
     steps:
       - uses: actions/checkout@v5
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
 
       - name: Free up disk space
         run: |
@@ -124,9 +133,6 @@ jobs:
           exit 1
 
       # --- bento-bench: end-to-end job submission ---
-
-      - name: Log in to GHCR
-        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Pull bento-bench image
         run: docker pull ${{ env.BENTO_BENCH_IMAGE }}

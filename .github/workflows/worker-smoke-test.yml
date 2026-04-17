@@ -25,8 +25,8 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
-  BENTO_BENCH_REPO: "https://github.com/zerokrab/bento-bench.git"
   BENCH_SUITE_URL: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
+  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:latest"
 
 jobs:
   smoke-test:
@@ -123,10 +123,8 @@ jobs:
 
       # --- bento-bench: end-to-end job submission ---
 
-      - name: Clone bento-bench and build image
-        run: |
-          git clone --depth 1 "$BENTO_BENCH_REPO" /tmp/bento-bench
-          docker build -t bento-bench:ci /tmp/bento-bench
+      - name: Pull bento-bench image
+        run: docker pull ${{ env.BENTO_BENCH_IMAGE }}
 
       - name: Download benchmark suite
         run: |
@@ -148,7 +146,7 @@ jobs:
             -v /tmp/bench-data:/data:ro \
             -e BENTO_API_URL=http://hancho-manager:8081 \
             -e RUST_LOG=info \
-            bento-bench:ci \
+            ${{ env.BENTO_BENCH_IMAGE }} \
             /app/bento-bench run --data-dir=/data --exec-only
 
       - name: Collect worker service logs

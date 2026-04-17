@@ -25,7 +25,6 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
-  BENCH_SUITE_URL: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
   BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:latest"
 
 jobs:
@@ -137,13 +136,15 @@ jobs:
       - name: Pull bento-bench image
         run: docker pull ${{ env.BENTO_BENCH_IMAGE }}
 
-      - name: Run bento-bench (exec-only STARK)
+      - name: Run bento-bench
         run: |
           # Get the docker network that the compose stack is using
           NETWORK=$(docker inspect testing-hancho-manager-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
           echo "Using docker network: $NETWORK"
+          echo "Using provided bench suite (./testing/bench-suite):"
+          ls -la ./testing/bench-suite
           
-          echo "Running bento-bench exec-only against hancho-manager..."
+          echo "Running bento-bench..."
           docker run --rm \
             --network "$NETWORK" \
             -v ./testing/bench-suite:/data:ro \

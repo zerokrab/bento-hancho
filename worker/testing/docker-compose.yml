@@ -6,7 +6,7 @@ services:
       context: ../../
       dockerfile: Dockerfile
     command:
-      - --db-path=/data/hancho.db
+      - --db=/data/hancho.db
       - --bind-addr=0.0.0.0:8081
       - --s3-bucket=workflow
       - --s3-access-key=admin

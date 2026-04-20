@@ -25,7 +25,7 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
-  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:latest"
+  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-8de240c"
 
 jobs:
   smoke-test:
@@ -150,7 +150,8 @@ jobs:
             -v ./testing/bench-suite:/data:ro \
             -e BENTO_API_URL=http://hancho-manager:8081 \
             -e RUST_LOG=debug \
-            ${{ env.BENTO_BENCH_IMAGE }}
+            ${{ env.BENTO_BENCH_IMAGE }} \
+            run --data-dir /data
 
       - name: Collect worker service logs
         if: always()

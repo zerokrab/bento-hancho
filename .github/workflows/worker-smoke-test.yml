@@ -25,7 +25,7 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
-  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-8de240c"
+  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-43a2809"
 
 jobs:
   smoke-test:

@@ -25,7 +25,8 @@ concurrency:
 env:
   GOST_VERSION: "3.2.6"
   TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
-  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-43a2809"
+  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-1401c2e"
+  BENTO_BENCH_SUITE: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
 
 jobs:
   smoke-test:
@@ -147,11 +148,10 @@ jobs:
           echo "Running bento-bench..."
           docker run --rm \
             --network "$NETWORK" \
-            -v ./testing/bench-suite:/data:ro \
             -e BENTO_API_URL=http://hancho-manager:8081 \
             -e RUST_LOG=debug \
             ${{ env.BENTO_BENCH_IMAGE }} \
-            run --data-dir /data
+            run --fetch ${{ env.BENTO_BENCH_SUITE }}
 
       - name: Collect worker service logs
         if: always()

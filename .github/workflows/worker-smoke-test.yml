@@ -135,7 +135,7 @@ jobs:
           echo "Running bento-bench..."
           docker run --rm \
             --network "$NETWORK" \
-            -e BENTO_API_URL=http://bento-hancho:8081 \
+            -e BENTO_API_URL=http://bento-hancho:8082 \
             -e RUST_LOG=info \
             ${{ env.BENTO_BENCH_IMAGE }} \
             run --fetch ${{ env.BENTO_BENCH_SUITE }}

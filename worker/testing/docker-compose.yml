@@ -7,7 +7,9 @@ services:
       dockerfile: Dockerfile
     command:
       - --db=/data/hancho.db
-      - --bind-addr=0.0.0.0:8081
+      - --bind-addr=0.0.0.0:8082
+    ports:
+      - "8082:8082"
     environment:
       - S3_BUCKET=workflow
       - S3_ACCESS_KEY=admin
@@ -20,7 +22,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8081/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8082/health"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -35,6 +37,8 @@ services:
       - MINIO_ROOT_PASSWORD=admin12345
     volumes:
       - minio-data:/data
+    ports:
+      - "9091:9091"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9000/minio/health/live"]
       interval: 5s
@@ -100,8 +104,8 @@ services:
     volumes:
       - worker-storage:/storage
     ports:
-      - "8081:8081"
-      - "15432:15432"
+      - "8081:8081" # rest api
+      - "15432:15432" # taskdb
     deploy:
       resources:
         reservations:
@@ -118,7 +122,7 @@ services:
       - MONITORING_TS_IP=0.0.0.0
       - SKIP_R0_INIT=true
       # Direct Docker-network URLs for manager (bypasses gost/Tailscale)
-      - HANCHO_MANAGER_URL=http://bento-hancho:8081
+      - HANCHO_MANAGER_URL=http://bento-hancho:8082
       - WORKER_API_URL=http://hancho-worker:8081
       - WORKER_TASKDB_URL=postgresql://worker:password@hancho-worker:15432/taskdb
 

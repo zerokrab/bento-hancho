@@ -109,19 +109,14 @@ jobs:
       - name: Verify worker registered with bento-hancho
         run: |
           echo "Checking worker registration at bento-hancho..."
-          # Wait up to 2 minutes for the registration to happen
-          for i in $(seq 1 24); do
-            WORKERS=$(docker exec testing-bento-hancho-1 \
-              curl -sf http://localhost:8081/workers 2>/dev/null || echo "[]")
-            if echo "$WORKERS" | grep -q '"id"'; then
-              echo "Worker is registered with manager!"
-              echo "$WORKERS"
-              exit 0
-            fi
-            echo "Attempt $i: no workers registered yet, retrying in 5s..."
-            sleep 5
-          done
-          echo "Worker did not register within 2 minutes"
+          WORKERS=$(docker exec testing-bento-hancho-1 \
+            curl -sf http://localhost:8082/workers 2>/dev/null || echo "[]")
+          if echo "$WORKERS" | grep -q '"id"'; then
+            echo "Worker is registered with manager!"
+            echo "$WORKERS"
+            exit 0
+          fi
+          echo "Worker did not successfully register"
           exit 1
 
       # --- bento-bench: end-to-end job submission ---

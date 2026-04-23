@@ -61,12 +61,6 @@ services:
   # bundle tarball baked in (avoids bind mount with DooD runner setup).
   fileserver:
     image: hancho-worker-fileserver:ci
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost/latest"]
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 2s
 
   # Runs init-r0.sh against a persistent volume. Downloads and extracts
   # r0 artifacts on first run; init-r0.sh's own URL-keyed skip logic makes

@@ -82,19 +82,19 @@ jobs:
         run: |
           docker compose -f ./testing/docker-compose.yml up -d --build
 
-      - name: Wait for hancho-manager to be healthy
+      - name: Wait for bento-hancho to be healthy
         run: |
-          echo "Waiting for hancho-manager health check (up to 2 minutes)..."
+          echo "Waiting for bento-hancho health check (up to 2 minutes)..."
           for i in $(seq 1 24); do
-            STATUS=$(docker inspect --format='{{.State.Health.Status}}' testing-hancho-manager-1 2>/dev/null || echo "unknown")
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' testing-bento-hancho-1 2>/dev/null || echo "unknown")
             if [[ "$STATUS" == "healthy" ]]; then
-              echo "Hancho-manager is healthy (attempt $i)"
+              echo "bento-hancho is healthy (attempt $i)"
               exit 0
             fi
             echo "Attempt $i: health=$STATUS, retrying in 5s..."
             sleep 5
           done
-          echo "Hancho-manager did not become healthy within 2 minutes"
+          echo "bento-hancho did not become healthy within 2 minutes"
           exit 1
 
       - name: Wait for worker to become healthy
@@ -114,12 +114,12 @@ jobs:
           echo "Worker did not become healthy within 10 minutes"
           exit 1
 
-      - name: Verify worker registered with hancho-manager
+      - name: Verify worker registered with bento-hancho
         run: |
-          echo "Checking worker registration at hancho-manager..."
+          echo "Checking worker registration at bento-hancho..."
           # Wait up to 2 minutes for the registration to happen
           for i in $(seq 1 24); do
-            WORKERS=$(docker exec testing-hancho-manager-1 \
+            WORKERS=$(docker exec testing-bento-hancho-1 \
               curl -sf http://localhost:8081/workers 2>/dev/null || echo "[]")
             if echo "$WORKERS" | grep -q '"id"'; then
               echo "Worker is registered with manager!"
@@ -140,7 +140,7 @@ jobs:
       - name: Run bento-bench
         run: |
           # Get the docker network that the compose stack is using
-          NETWORK=$(docker inspect testing-hancho-manager-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
+          NETWORK=$(docker inspect testing-bento-hancho-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
           echo "Using docker network: $NETWORK"
           echo "Using provided bench suite (./testing/bench-suite):"
           ls -la ./testing/bench-suite
@@ -148,7 +148,7 @@ jobs:
           echo "Running bento-bench..."
           docker run --rm \
             --network "$NETWORK" \
-            -e BENTO_API_URL=http://hancho-manager:8081 \
+            -e BENTO_API_URL=http://bento-hancho:8081 \
             -e RUST_LOG=info \
             ${{ env.BENTO_BENCH_IMAGE }} \
             run --fetch ${{ env.BENTO_BENCH_SUITE }}
@@ -177,6 +177,17 @@ jobs:
       - name: Dump compose logs and tear down
         if: always()
         run: |
-          docker compose -f ./testing/docker-compose.yml logs --tail=200 || true
+          echo "===== r0-init logs ====="
+          docker compose -f ./testing/docker-compose.yml logs r0-init || true
+          
+          echo "===== minio,minio-init logs ====="
+          docker compose -f ./testing/docker-compose.yml logs minio-init minio || true
+          
+          echo "===== bento-hancho logs ====="
+          docker compose -f ./testing/docker-compose.yml logs bento-hancho || true
+          
+          echo "===== hancho-worker logs ====="
+          docker compose -f ./testing/docker-compose.yml logs hancho-worker || true
+          
           docker compose -f ./testing/docker-compose.yml down || true
-          docker volume rm testing_worker-storage testing_hancho-manager-data testing_minio-data || true
+          docker volume rm testing_worker-storage testing_bento-hancho-data testing_minio-data || true

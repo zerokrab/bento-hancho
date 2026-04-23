@@ -149,7 +149,7 @@ jobs:
           docker run --rm \
             --network "$NETWORK" \
             -e BENTO_API_URL=http://hancho-manager:8081 \
-            -e RUST_LOG=debug \
+            -e RUST_LOG=info \
             ${{ env.BENTO_BENCH_IMAGE }} \
             run --fetch ${{ env.BENTO_BENCH_SUITE }}
 

@@ -1,7 +1,7 @@
 services:
-  # --- Hancho Manager (Rust binary) ---
+  # --- bento-hancho (Rust binary) ---
   # Listens on 8081, accepts worker registration at PUT /workers/:id
-  hancho-manager:
+  bento-hancho:
     build:
       context: ../../
       dockerfile: Dockerfile
@@ -13,8 +13,9 @@ services:
       - S3_ACCESS_KEY=admin
       - S3_SECRET_KEY=admin12345
       - S3_URL=http://minio:9000
+      - RUST_LOG=info,hancho=debug
     volumes:
-      - hancho-manager-data:/data
+      - bento-hancho-data:/data
     depends_on:
       minio-init:
         condition: service_completed_successfully
@@ -41,7 +42,7 @@ services:
       retries: 10
       start_period: 5s
 
-  # Creates the S3 bucket that hancho-manager expects
+  # Creates the S3 bucket that bento-hancho expects
   minio-init:
     image: minio/mc:latest
     depends_on:
@@ -96,7 +97,7 @@ services:
       context: ..
       dockerfile: ./docker/worker.dockerfile
     depends_on:
-      hancho-manager:
+      bento-hancho:
         condition: service_healthy
       fileserver:
         condition: service_healthy
@@ -123,13 +124,13 @@ services:
       - MONITORING_TS_IP=0.0.0.0
       - SKIP_R0_INIT=true
       # Direct Docker-network URLs for manager (bypasses gost/Tailscale)
-      - HANCHO_MANAGER_URL=http://hancho-manager:8081
+      - HANCHO_MANAGER_URL=http://bento-hancho:8081
       - WORKER_API_URL=http://hancho-worker:8081
       - WORKER_TASKDB_URL=postgresql://worker:password@hancho-worker:15432/taskdb
 
 volumes:
   # Hancho manager SQLite DB
-  hancho-manager-data:
+  bento-hancho-data:
   # MinIO data
   minio-data:
   # Persistent: pre-initialized r0 artifacts. Survives across runs.

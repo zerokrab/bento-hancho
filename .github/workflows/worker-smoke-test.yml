@@ -64,7 +64,6 @@ jobs:
         run: |
           curl -fL -o ./gost \
             https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/gost_${{ env.GOST_VERSION }}_linux_amd64v3
-          chmod +x ./gost
 
       - name: Build bundle tarball and fileserver image
         run: |

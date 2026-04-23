@@ -94,7 +94,7 @@ services:
       bento-hancho:
         condition: service_healthy
       fileserver:
-        condition: service_healthy
+        condition: service_started
       storage-prep:
         condition: service_completed_successfully
     volumes:

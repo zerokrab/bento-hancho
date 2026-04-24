@@ -6,7 +6,11 @@
 # NOTE: Blake3 artifacts are persisted in a docker volume to avoid repeating decompression.
 #       Alternatively, set SKIP_R0_INIT=true to skip fetching all risc0 components.
 #
-# Usage: TS_AUTH_KEY=*** ./testing/run.sh
+# Usage:
+#   TS_AUTH_KEY=*** ./testing/run.sh           # Run with Tailscale enabled (default)
+#   ENABLE_TAILSCALE=false ./testing/run.sh    # Run without Tailscale (for local testing)
+#   ENABLE_TAILSCALE=false SKIP_R0_INIT=true ./testing/run.sh  # Fast local run
+#
 # NOTE: Run this script from the worker/ directory.
 
 FS_PATH=testing/fileserver

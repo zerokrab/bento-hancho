@@ -29,7 +29,8 @@ services:
       - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
       - HOST_ENV=staging
       - HOST_PLATFORM=local
-      - TS_AUTH_KEY=***
+      - ENABLE_TAILSCALE=${ENABLE_TAILSCALE:-true}
+      - TS_AUTH_KEY=${TS_AUTH_KEY:-}
       - MANAGER_TS_IP=0.0.0.0
       - MONITORING_TS_IP=0.0.0.0
 

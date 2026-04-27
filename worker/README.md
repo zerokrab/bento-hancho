@@ -32,20 +32,30 @@ Docker image (private) is available at `ghcr.io/mintybasil/hancho-worker`.
 
 ### Networking modes
 
-`gost` always runs and proxies outbound traffic to `MANAGER_URL`, `S3_URL`,
-and (when `ENABLE_METRICS=true`) `PROMETHEUS_URL` / `PROMTAIL_URL`. Services
-inside the container always talk to `localhost:<fixed-port>` — the mode just
-changes where gost forwards to.
+#### With Tailscale (`ENABLE_TAILSCALE=true`)
 
-- **`ENABLE_TAILSCALE=true`**: `tailscaled` runs in userspace networking mode
-  and exposes a SOCKS5 server on `localhost:1055`. Gost forwards its outbound
-  targets through that SOCKS5 chain, so `MANAGER_URL` etc. can point at
-  tailnet addresses. The worker's REST API and taskdb are reached via its
-  Tailscale IP (registered automatically).
-- **`ENABLE_TAILSCALE=false`** (default): Gost forwards TCP directly to the
-  supplied URLs. The operator is responsible for reachability between worker
-  and manager; `EXTERNAL_API_URL` and `EXTERNAL_TASKDB_URL` tell the manager
-  how to reach this worker.
+The worker joins your tailnet and uses tailnet addresses for traffic in both
+directions.
+
+- Set `TS_AUTH_KEY` to a Tailscale auth key.
+- Set `MANAGER_URL` and `S3_URL` to tailnet hostnames or IPs
+  (e.g. `http://manager.tailnet:8082`).
+- `EXTERNAL_API_URL` / `EXTERNAL_TASKDB_URL` are not needed — the worker
+  derives its tailnet IP at startup and registers itself with the manager.
+
+#### Without Tailscale (`ENABLE_TAILSCALE=false`, default)
+
+You provide direct URLs and are responsible for routing between the worker
+and manager.
+
+- Set `MANAGER_URL` and `S3_URL` to URLs the worker can reach (public, VPC,
+  etc.).
+- Set `EXTERNAL_API_URL` to the URL where the manager can reach this
+  worker's REST API (e.g. `http://10.0.1.5:8081`). The REST API
+  listens on port `8081`.
+- Set `EXTERNAL_TASKDB_URL` to a postgres connection string the manager can
+  use (e.g. `postgresql://worker:password@10.0.1.5:5432/taskdb`). Postgres
+  listens on port `5432`.
 
 ## Storage
 

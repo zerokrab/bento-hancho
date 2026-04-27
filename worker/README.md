@@ -8,27 +8,27 @@ Docker image (private) is available at `ghcr.io/mintybasil/hancho-worker`.
 
 | Variable                | Required                | Description                                   |
 |-------------------------|:------------------------|-----------------------------------------------|
-| `HOST_ENV`              | Yes                     | `production` or `staging`                     |
-| `HOST_PLATFORM`         | Yes                     | Cloud provider (eg. `novita`, `vast`)         |
+| `HOST_ENV`              | Yes                     | eg. `production` or `staging`                     |
+| `HOST_PLATFORM`         | Yes                     | eg. `novita`, `vast`, `self-hosted`         |
 | `HOST_NAME`             | No                      | Tailscale hostname (default: worker id)       |
 | `REWARD_ADDRESS`        | Yes                     | POVW rewards address                          |
-| `BUNDLES_URL`           | Yes                     | URL to fetch worker bundle                    |
-| `MANAGER_URL`           | Yes                     | URL to the manager's hancho API               |
+| `BUNDLES_URL`           | No                     | URL to fetch worker bundle                    |
+| `MANAGER_URL`           | Yes                     | URL for the hancho API               |
 | `S3_URL`                | Yes                     | URL to S3/minio                               |
 | `S3_BUCKET`             | No (default `workflow`) | S3 bucket name                                |
 | `S3_ACCESS_KEY`         | No (default `admin`)    | S3 access key                                 |
 | `S3_SECRET_KEY`         | No (default `password`) | S3 secret key                                 |
 | `ENABLE_TAILSCALE`      | No (default `false`)    | Run tailscaled + route outbound via TS SOCKS5 |
-| `TS_AUTH_KEY`           | When TS on              | Tailscale authentication key                  |
-| `EXTERNAL_API_URL`      | When TS off             | Worker's reachable REST API URL (for manager) |
-| `EXTERNAL_TASKDB_URL`   | When TS off             | Worker's reachable taskdb URL (for manager)   |
+| `TS_AUTH_KEY`           | When TS enabled              | Tailscale authentication key                  |
+| `EXTERNAL_API_URL`      | When TS disabled         | Worker's reachable REST API URL (for manager) |
+| `EXTERNAL_TASKDB_URL`   | When TS disabled         | Worker's reachable taskdb URL (for manager)   |
 | `ENABLE_METRICS`        | No (default `false`)    | Start prometheus, dcgm-exporter, and promtail |
-| `PROMETHEUS_URL`        | When metrics on         | Prometheus remote-write URL                   |
-| `PROMTAIL_URL`          | When metrics on         | Promtail/Loki push URL                        |
+| `PROMETHEUS_URL`        | When metrics enabled         | Prometheus remote-write URL                   |
+| `PROMTAIL_URL`          | When metrics enabled        | Promtail/Loki push URL                        |
 | `BENTO_BINARY_URL`      | No                      | URL to fetch agent/rest-api/cli binaries      |
 | `GROTH16_ARTIFACTS_URL` | No                      | URL to fetch groth16 artifacts                |
 | `BLAKE3_ARTIFACTS_URL`  | No                      | URL to fetch blake3 groth16 artifacts         |
-| `SEGMENT_SIZE`          | No                      | Bento segment size (default: auto-detect GPU) |
+| `SEGMENT_SIZE`          | No                      | Bento segment size (default: auto-detect by GPU) |
 
 ### Networking modes
 

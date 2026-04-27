@@ -24,16 +24,18 @@ require_var() {
 parse_url() {
   local url="$1"
   local rest="${url#*://}"
+  # If no scheme was present, rest is the same as url
   if [[ "$rest" == */* ]]; then
     URL_PATH="/${rest#*/}"
     rest="${rest%%/*}"
   else
     URL_PATH=""
   fi
-  HOST="${rest%%:*}"
   if [[ "$rest" == *:* ]]; then
+    HOST="${rest%%:*}"
     PORT="${rest##*:}"
   else
+    HOST="$rest"
     PORT=""
   fi
 }

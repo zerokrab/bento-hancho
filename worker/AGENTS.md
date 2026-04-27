@@ -43,21 +43,28 @@ The worker image is intentionally minimal. Almost all logic lives in the **bundl
 
 ### Supervisor Services
 
-Services are defined in `bundle/supervisor/templates/` as `*.template.conf` files. `create-supervisor-conf.sh` processes them with `envsubst` into `/storage/supervisor/conf.d/`.
+Services are defined in `bundle/supervisor/templates/` as `*.template.conf` files. `create-supervisor-conf.sh` processes them with `envsubst` into `/storage/supervisor/conf.d/`, skipping templates whose mode flags are off.
 
 Key services and their startup priority:
-- `tailscaled` (priority 1), `tailscale-up` (2), `gost` (3) — autostart
+- `tailscaled` (priority 1), `tailscale-up` (2) — autostart, included only when `ENABLE_TAILSCALE=true`
+- `gost` (priority 3) — always autostarts
 - `postgres`, `redis` — autostart
 - `startup-coordinator` — autostart, coordinates delayed start of other services
-- `prove-agents`, `join-agents`, `exec-agent`, `aux-agent`, `rest-api`, `observability` — started by coordinator
+- `prove-agents`, `join-agents`, `exec-agent`, `aux-agent`, `rest-api` — started by coordinator
+- `metrics` (prometheus + dcgm-exporter), `promtail` — included only when `ENABLE_METRICS=true`
 
 ### Networking
 
-Tailscale provides the VPN. Since the container runs without privileges, `tailscaled` uses `--tun=userspace-networking` with a SOCKS5 server on `localhost:1055`. All outbound traffic to Tailscale IPs is routed through this via `gost`.
+`gost` always runs and proxies outbound traffic. Services inside the container always use fixed localhost ports (`:8082`, `:9000`, `:7001`, `:7002`) — only gost's forwarder targets change between modes.
 
-**Gost** serves dual purposes:
-- Routes outbound traffic through Tailscale SOCKS5 (to reach manager, monitoring services, minio)
-- Exposes an inbound TCP proxy on `0.0.0.0:15432` that forwards to the local postgres at `127.0.0.1:5432`, allowing the manager to connect to the worker's taskdb via its Tailscale IP
+- `ENABLE_TAILSCALE=true`: `tailscaled` runs with `--tun=userspace-networking` and exposes SOCKS5 on `localhost:1055`. Gost forwarders route through that chain, so `MANAGER_URL`/`S3_URL`/etc. can point at tailnet addresses.
+- `ENABLE_TAILSCALE=false`: Gost forwards TCP directly to the supplied URLs.
+
+The gost config comes from one of two templates picked at boot based on `ENABLE_TAILSCALE`: `gost.tailscale.template.yml` (with SOCKS5 chain) or `gost.direct.template.yml` (no chain). Both templates always include all five forwarders (manager, s3, prometheus, promtail, postgres-proxy); when `ENABLE_METRICS=false` the prometheus/promtail forwarders are still defined but point at placeholder addresses since no service uses them.
+
+`run.sh` parses host/port/path out of each user URL to populate gost's forward targets, then exports localhost-rewritten URL counterparts (`MANAGER_LOCAL_URL`, `S3_LOCAL_URL`, `PROMETHEUS_LOCAL_URL`, `PROMTAIL_LOCAL_URL`) for services to consume — the originals (`MANAGER_URL`, `S3_URL`, `PROMETHEUS_URL`, `PROMTAIL_URL`) are preserved.
+
+**Gost** additionally exposes an inbound TCP proxy on `0.0.0.0:15432` that forwards to the local postgres at `127.0.0.1:5432`, allowing the manager to connect to the worker's taskdb.
 
 ### Storage Layout
 
@@ -85,4 +92,6 @@ Segment size auto-detected from GPU model (4090→19, 5090→21, 2080→17) unle
 
 ### Registration
 
-After all services start, `hancho-register.sh` registers the worker with the manager at `http://localhost:8082/workers/register/<id>`. The manager reaches the worker's REST API and taskdb via Tailscale IP. Port 15432 (gost proxy) is used for external taskdb access.
+After all services start, `hancho-register.sh` registers the worker with the manager at `$MANAGER_LOCAL_URL/workers/<id>` (`http://localhost:8082/...`, forwarded via gost to the user-provided `$MANAGER_URL`).
+
+With `ENABLE_TAILSCALE=true`, the worker reports its tailnet IP as the reachable REST/taskdb address; port 15432 (gost inbound proxy) fronts postgres for the manager. With Tailscale off, `EXTERNAL_API_URL` and `EXTERNAL_TASKDB_URL` are reported instead — the operator is responsible for ensuring those are routable from the manager.

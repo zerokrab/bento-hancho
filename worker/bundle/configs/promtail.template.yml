@@ -6,7 +6,7 @@ positions:
   filename: /tmp/positions.yaml
 
 clients:
-  - url: ${PROMTAIL_REMOTE_URL}
+  - url: ${PROMTAIL_LOCAL_URL}
     external_labels:
       host: '${HOST_NAME}'
       environment: '${HOST_ENV}'

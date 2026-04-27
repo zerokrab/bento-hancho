@@ -10,8 +10,6 @@
 
 set -eu
 
-HANCHO_URL=http://localhost:8082
-
 wait_for_tailscale() {
   echo "Waiting for tailscale..."
 
@@ -43,7 +41,9 @@ wait_for_rest_api() {
 }
 
 # Wait for autostart services
-wait_for_tailscale
+if [[ "${ENABLE_TAILSCALE:-false}" == "true" ]]; then
+  wait_for_tailscale
+fi
 wait_for_postgres
 # Start all remaining services
 supervisorctl start all

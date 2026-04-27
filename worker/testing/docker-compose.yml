@@ -29,9 +29,13 @@ services:
       - BLAKE3_ARTIFACTS_URL=http://fileserver:80/blake3_groth16_artifacts.tar.xz
       - HOST_ENV=staging
       - HOST_PLATFORM=local
-      - TS_AUTH_KEY=***
-      - MANAGER_TS_IP=0.0.0.0
-      - MONITORING_TS_IP=0.0.0.0
+      - REWARD_ADDRESS=0x0000000000000000000000000000000000000000
+      - ENABLE_TAILSCALE=false
+      - ENABLE_METRICS=false
+      - MANAGER_URL=http://0.0.0.0:8082
+      - S3_URL=http://0.0.0.0:9000
+      - EXTERNAL_API_URL=http://0.0.0.0:8081
+      - EXTERNAL_TASKDB_URL=postgresql://worker:password@0.0.0.0:5432/taskdb
 
 volumes:
   hancho-worker-test:

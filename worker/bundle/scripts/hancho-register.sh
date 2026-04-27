@@ -32,19 +32,21 @@ estimate_cycles() {
   fi
 }
 
-TS_IP=$(tailscale ip --1)
 WORKER_ID=$(cat /storage/vars/.worker_id)
 
-# Override URLs for non-Tailscale environments (e.g. Docker smoke test).
-# When set, these take precedence over the Tailscale-derived defaults.
-API_URL=${WORKER_API_URL:-"http://$TS_IP:$REST_API_PORT"}
-TASKDB_URL=${WORKER_TASKDB_URL:-"postgresql://worker:***@$TS_IP:15432/taskdb"}
+if [[ "${ENABLE_TAILSCALE:-false}" == "true" ]]; then
+  TS_IP=$(tailscale ip --1)
+  API_URL="http://$TS_IP:$REST_API_PORT"
+  TASKDB_URL="postgresql://worker:password@$TS_IP:15432/taskdb"
+else
+  API_URL="$EXTERNAL_API_URL"
+  TASKDB_URL="$EXTERNAL_TASKDB_URL"
+fi
+
 MAX_CYCLES=$(estimate_cycles)
 
 echo "Registering worker => id: $WORKER_ID, api_url: $API_URL, taskdb_url: $TASKDB_URL, max_cycles: $MAX_CYCLES"
 
-HANCHO_MANAGER_URL=${HANCHO_MANAGER_URL:-"http://localhost:$MANAGER_HANCHO_PORT"}
-
-curl -i --fail -X PUT "$HANCHO_MANAGER_URL/workers/$WORKER_ID" \
+curl -i --fail -X PUT "$MANAGER_LOCAL_URL/workers/$WORKER_ID" \
   -H "Content-Type: application/json" \
   -d '{"api_url": "'$API_URL'", "taskdb_url": "'$TASKDB_URL'", "max_cycles": '$MAX_CYCLES'}'

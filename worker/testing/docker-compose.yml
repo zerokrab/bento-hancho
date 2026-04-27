@@ -117,14 +117,15 @@ services:
       - BUNDLES_URL=http://fileserver:80
       - HOST_ENV=staging
       - HOST_PLATFORM=local
-      - TS_AUTH_KEY=${TS_AUTH_KEY:-}
-      - MANAGER_TS_IP=0.0.0.0
-      - MONITORING_TS_IP=0.0.0.0
+      - REWARD_ADDRESS=0x0000000000000000000000000000000000000000
+      - ENABLE_TAILSCALE=false
+      - ENABLE_METRICS=false
       - SKIP_R0_INIT=true
       # Direct Docker-network URLs for manager (bypasses gost/Tailscale)
-      - HANCHO_MANAGER_URL=http://bento-hancho:8082
-      - WORKER_API_URL=http://hancho-worker:8081
-      - WORKER_TASKDB_URL=postgresql://worker:password@hancho-worker:15432/taskdb
+      - MANAGER_URL=http://bento-hancho:8082
+      - S3_URL=http://minio:9000
+      - EXTERNAL_API_URL=http://hancho-worker:8081
+      - EXTERNAL_TASKDB_URL=postgresql://worker:password@hancho-worker:5432/taskdb
 
 volumes:
   # Hancho manager SQLite DB

@@ -6,22 +6,46 @@ Docker image (private) is available at `ghcr.io/mintybasil/hancho-worker`.
 
 ## Env Vars
 
-| Variable                | Required | Description                                   |
-|-------------------------|:---------|-----------------------------------------------|
-| `BUNDLES_URL`           | Yes      | URL to fetch worker bundle                    |
-| `TS_AUTH_KEY`           | Yes      | Tailscale authentication key                  |
-| `HOST_ENV`              | Yes      | `production` or `staging`                     |
-| `HOST_PLATFORM`         | Yes      | Cloud provider (eg. `novita`, `vast`)         |
-| `MANAGER_TS_IP`         | Yes      | Tailscale IP for the manager                  | 
-| `MONITORING_TS_IP`      | Yes      | Tailscale IP for observability services       |
-| `REWARD_ADDRESS`        | Yes      | POVW rewards address                          |
-| `PROM_REMOTE_URL`       | No       | URL to push metrics                           |
-| `PROMTAIL_REMOTE_URL`   | No       | URL to push logs                              |
-| `HOST_NAME`             | No       | Tailscale hostname (default: worker id)       |
-| `SEGMENT_SIZE`          | No       | Bento segment size (default: auto-detect GPU) |
-| `BENTO_BINARY_URL`      | No       | URL to fetch agent/rest-api/cli binaries      |
-| `GROTH16_ARTIFACTS_URL` | No       | URL to fetch groth16 artifacts                |
-| `BLAKE3_ARTIFACTS_URL`  | No       | URL to fetch blake3 groth16 artifacts         |
+| Variable                | Required                | Description                                   |
+|-------------------------|:------------------------|-----------------------------------------------|
+| `HOST_ENV`              | Yes                     | `production` or `staging`                     |
+| `HOST_PLATFORM`         | Yes                     | Cloud provider (eg. `novita`, `vast`)         |
+| `HOST_NAME`             | No                      | Tailscale hostname (default: worker id)       |
+| `REWARD_ADDRESS`        | Yes                     | POVW rewards address                          |
+| `BUNDLES_URL`           | Yes                     | URL to fetch worker bundle                    |
+| `MANAGER_URL`           | Yes                     | URL to the manager's hancho API               |
+| `S3_URL`                | Yes                     | URL to S3/minio                               |
+| `S3_BUCKET`             | No (default `workflow`) | S3 bucket name                                |
+| `S3_ACCESS_KEY`         | No (default `admin`)    | S3 access key                                 |
+| `S3_SECRET_KEY`         | No (default `password`) | S3 secret key                                 |
+| `ENABLE_TAILSCALE`      | No (default `false`)    | Run tailscaled + route outbound via TS SOCKS5 |
+| `TS_AUTH_KEY`           | When TS on              | Tailscale authentication key                  |
+| `EXTERNAL_API_URL`      | When TS off             | Worker's reachable REST API URL (for manager) |
+| `EXTERNAL_TASKDB_URL`   | When TS off             | Worker's reachable taskdb URL (for manager)   |
+| `ENABLE_METRICS`        | No (default `false`)    | Start prometheus, dcgm-exporter, and promtail |
+| `PROMETHEUS_URL`        | When metrics on         | Prometheus remote-write URL                   |
+| `PROMTAIL_URL`          | When metrics on         | Promtail/Loki push URL                        |
+| `BENTO_BINARY_URL`      | No                      | URL to fetch agent/rest-api/cli binaries      |
+| `GROTH16_ARTIFACTS_URL` | No                      | URL to fetch groth16 artifacts                |
+| `BLAKE3_ARTIFACTS_URL`  | No                      | URL to fetch blake3 groth16 artifacts         |
+| `SEGMENT_SIZE`          | No                      | Bento segment size (default: auto-detect GPU) |
+
+### Networking modes
+
+`gost` always runs and proxies outbound traffic to `MANAGER_URL`, `S3_URL`,
+and (when `ENABLE_METRICS=true`) `PROMETHEUS_URL` / `PROMTAIL_URL`. Services
+inside the container always talk to `localhost:<fixed-port>` — the mode just
+changes where gost forwards to.
+
+- **`ENABLE_TAILSCALE=true`**: `tailscaled` runs in userspace networking mode
+  and exposes a SOCKS5 server on `localhost:1055`. Gost forwards its outbound
+  targets through that SOCKS5 chain, so `MANAGER_URL` etc. can point at
+  tailnet addresses. The worker's REST API and taskdb are reached via its
+  Tailscale IP (registered automatically).
+- **`ENABLE_TAILSCALE=false`** (default): Gost forwards TCP directly to the
+  supplied URLs. The operator is responsible for reachability between worker
+  and manager; `EXTERNAL_API_URL` and `EXTERNAL_TASKDB_URL` tell the manager
+  how to reach this worker.
 
 ## Storage
 
@@ -86,9 +110,21 @@ The image (`worker.dockerfile`) amends the Nvidia Runtime image with several cri
 
 ## Networking/VPN
 
-Several services depend on remote connections to other services. For security and ease-of-use Tailscale is used to manage the VPN between workers and their dependencies.
+The worker uses [`gost`](https://gost.run/en/concepts/proxy/) as a lightweight
+TCP proxy that sits between in-container services and their remote targets
+(manager, S3, monitoring). Gost always runs; one of two templates
+([`gost.tailscale.template.yml`](/bundle/configs/gost.tailscale.template.yml) or
+[`gost.direct.template.yml`](/bundle/configs/gost.direct.template.yml)) is
+selected at boot based on `ENABLE_TAILSCALE` and rendered with the
+user-supplied URLs.
 
-Due to limitations of running Tailscale inside a non-privileged Docker container, we use [`gost`](https://gost.run/en/concepts/proxy/) as a lightweight SOCKS5 proxy to route all container traffic through Tailscale (see [gost.template.yml](/bundle/configs/gost.template.yml)).  
+When `ENABLE_TAILSCALE=true`, `tailscaled` runs in userspace networking mode
+and exposes a SOCKS5 server on `localhost:1055`. Gost's forwarders chain
+through that SOCKS5 server so traffic exits via the tailnet. When Tailscale is
+off, gost forwards TCP directly.
+
+Services always talk to gost's fixed localhost ports (`:8082`, `:9000`,
+`:7001`, `:7002`), regardless of mode.
 
 ## Storage
 

@@ -9,4 +9,4 @@ WORKER_ID=$(cat /storage/vars/.worker_id)
 
 echo "De-registering worker => id: $WORKER_ID"
 
-curl -i --fail -X DELETE "http://localhost:$MANAGER_HANCHO_PORT/workers/$WORKER_ID"
+curl -i --fail -X DELETE "$MANAGER_LOCAL_URL/workers/$WORKER_ID"

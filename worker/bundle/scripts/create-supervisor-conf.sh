@@ -59,7 +59,7 @@ environment=
     CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=\"$PROVE_CUDA_MPS_ACTIVE_THREAD_PERCENTAGE\",
     DATABASE_URL=\"$DATABASE_URL\",
     REDIS_URL=\"$REDIS_URL\",
-    S3_URL=\"$S3_URL\",
+    S3_URL=\"$S3_LOCAL_URL\",
     S3_REGION=\"$S3_REGION\",
     S3_BUCKET=\"$S3_BUCKET\",
     S3_ACCESS_KEY=\"$S3_ACCESS_KEY\",
@@ -103,7 +103,7 @@ environment=
     CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=\"$JOIN_CUDA_MPS_ACTIVE_THREAD_PERCENTAGE\",
     DATABASE_URL=\"$DATABASE_URL\",
     REDIS_URL=\"$REDIS_URL\",
-    S3_URL=\"$S3_URL\",
+    S3_URL=\"$S3_LOCAL_URL\",
     S3_REGION=\"$S3_REGION\",
     S3_BUCKET=\"$S3_BUCKET\",
     S3_ACCESS_KEY=\"$S3_ACCESS_KEY\",
@@ -123,6 +123,17 @@ mkdir -p /storage/supervisor/conf.d
 
 for template in /storage/supervisor/templates/*.conf; do
     filename=$(basename "$template")
+    template_name="${filename%.template.conf}"
+
+    case "$template_name" in
+        tailscale)
+            [[ "${ENABLE_TAILSCALE:-false}" == "true" ]] || continue
+            ;;
+        metrics|promtail)
+            [[ "${ENABLE_METRICS:-false}" == "true" ]] || continue
+            ;;
+    esac
+
     output_filename="${filename/.template/}"
     envsubst < "$template" > "/storage/supervisor/conf.d/$output_filename"
 done

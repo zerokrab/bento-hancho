@@ -1,0 +1,54 @@
+services:
+  - name: manager-forward
+    addr: :8082
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: manager-target
+          addr: ${MANAGER_HOST}:${MANAGER_PORT}
+
+  - name: s3-forward
+    addr: :9000
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: s3-target
+          addr: ${S3_HOST}:${S3_PORT}
+
+  - name: prometheus-forward
+    addr: :7001
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: prometheus-target
+          addr: ${PROMETHEUS_REMOTE_HOST}:${PROMETHEUS_REMOTE_PORT}
+
+  - name: promtail-forward
+    addr: :7002
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: promtail-target
+          addr: ${PROMTAIL_REMOTE_HOST}:${PROMTAIL_REMOTE_PORT}
+
+  - name: postgres-proxy
+    addr: "0.0.0.0:15432"
+    handler:
+      type: tcp
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - addr: "127.0.0.1:5432"

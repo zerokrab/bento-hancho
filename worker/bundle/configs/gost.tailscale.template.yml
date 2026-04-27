@@ -1,5 +1,17 @@
 services:
-  - name: minio-forward
+  - name: manager-forward
+    addr: :8082
+    handler:
+      type: tcp
+      chain: chain-0
+    listener:
+      type: tcp
+    forwarder:
+      nodes:
+        - name: manager-target
+          addr: ${MANAGER_HOST}:${MANAGER_PORT}
+
+  - name: s3-forward
     addr: :9000
     handler:
       type: tcp
@@ -8,8 +20,8 @@ services:
       type: tcp
     forwarder:
       nodes:
-      - name: minio-target
-        addr: ${MANAGER_TS_IP}:9000
+        - name: s3-target
+          addr: ${S3_HOST}:${S3_PORT}
 
   - name: prometheus-forward
     addr: :7001
@@ -21,7 +33,7 @@ services:
     forwarder:
       nodes:
         - name: prometheus-target
-          addr: ${MONITORING_TS_IP}:7001
+          addr: ${PROMETHEUS_REMOTE_HOST}:${PROMETHEUS_REMOTE_PORT}
 
   - name: promtail-forward
     addr: :7002
@@ -33,19 +45,7 @@ services:
     forwarder:
       nodes:
         - name: promtail-target
-          addr: ${MONITORING_TS_IP}:7002
-
-  - name: hancho-forward
-    addr: :${MANAGER_HANCHO_PORT}
-    handler:
-      type: tcp
-      chain: chain-0
-    listener:
-      type: tcp
-    forwarder:
-      nodes:
-        - name: hancho-target
-          addr: ${MANAGER_TS_IP}:${MANAGER_HANCHO_PORT}
+          addr: ${PROMTAIL_REMOTE_HOST}:${PROMTAIL_REMOTE_PORT}
 
   - name: postgres-proxy
     addr: "0.0.0.0:15432"
@@ -55,7 +55,7 @@ services:
       type: tcp
     forwarder:
       nodes:
-        - addr: "127.0.0.1:5432"  # the actual postgres inside the container
+        - addr: "127.0.0.1:5432"
 
 chains:
   - name: chain-0

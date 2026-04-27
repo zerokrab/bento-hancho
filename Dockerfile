@@ -31,7 +31,7 @@ RUN --mount=type=cache,id=sccache,target=/var/cache/sccache \
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update -q -y \
-        && apt-get install -q -y ca-certificates libssl3 \
+        && apt-get install -q -y ca-certificates libssl3 curl \
         && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/target/release/hancho /usr/local/bin/hancho

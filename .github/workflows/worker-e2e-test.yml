@@ -1,0 +1,188 @@
+name: Worker - E2E Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - 'crates/hancho/**'
+      - 'Cargo.*'
+      - 'Dockerfile'
+      - '.github/workflows/worker-e2e-test.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - 'crates/hancho/**'
+      - 'Cargo.*'
+      - 'Dockerfile'
+      - '.github/workflows/worker-e2e-test.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOST_VERSION: "3.2.6"
+  BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-1401c2e"
+  BENTO_BENCH_SUITE: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
+
+jobs:
+  e2e-test:
+    name: Worker E2E Test
+    runs-on: [self-hosted, linux, x64, rust, gpu]
+    timeout-minutes: 45
+    permissions:
+      packages: read
+      contents: read
+    defaults:
+      run:
+        working-directory: worker
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Install zstd (if not present)
+        run: zstd --version || sudo apt-get install -y zstd
+
+      - name: Download gost binary
+        run: |
+          curl -fL -o ./gost \
+            https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/gost_${{ env.GOST_VERSION }}_linux_amd64v3
+
+      - name: Build bundle tarball and fileserver image
+        run: |
+          mkdir -p testing/fileserver-staging
+          LATEST_VERSION=$(date +%s)
+          tar -caf testing/fileserver-staging/${LATEST_VERSION}.tar.zst -C bundle .
+          echo "${LATEST_VERSION}" > testing/fileserver-staging/latest
+          printf 'FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n' \
+            | docker build -t hancho-worker-fileserver:ci -f- testing/fileserver-staging
+
+      - name: Ensure r0 artifact cache volume exists
+        run: docker volume create hancho-r0-storage || true
+
+      - name: Start bento-hancho
+        run: |
+          docker compose -f ./testing/docker-compose.yml up -d --build bento-hancho
+
+      - name: Wait for bento-hancho to be healthy
+        run: |
+          echo "Waiting for bento-hancho health check (up to 2 minutes)..."
+          for i in $(seq 1 24); do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' testing-bento-hancho-1 2>/dev/null || echo "unknown")
+            if [[ "$STATUS" == "healthy" ]]; then
+              echo "bento-hancho is healthy (attempt $i)"
+              exit 0
+            fi
+            echo "Attempt $i: health=$STATUS, retrying in 5s..."
+            sleep 5
+          done
+          echo "bento-hancho did not become healthy within 2 minutes"
+          exit 1
+
+      - name: Start hancho-worker
+        run: |
+          docker compose -f ./testing/docker-compose.yml up -d --build hancho-worker
+
+      - name: Wait for worker to become healthy
+        run: |
+          echo "Polling /health via docker exec for up to 5 minutes..."
+          for i in $(seq 1 60); do
+            STATUS=$(docker exec testing-hancho-worker-1 \
+              curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health 2>/dev/null || true)
+            if [[ "$STATUS" == "200" ]]; then
+              echo "Worker is healthy (attempt $i)"
+              exit 0
+            fi
+            docker compose -f ./testing/docker-compose.yml ps
+            echo "Attempt $i: status=$STATUS, retrying in 5s..."
+            sleep 5
+          done
+          echo "Worker did not become healthy within 5 minutes"
+          exit 1
+
+      - name: Verify worker registered and online with bento-hancho
+        run: |
+          echo "Checking worker registration and online status at bento-hancho..."
+          # Wait up to 2 minutes for the worker to register and come online
+          for i in $(seq 1 24); do
+            WORKERS=$(docker exec testing-bento-hancho-1 \
+              curl -sf http://localhost:8082/workers 2>/dev/null || echo "[]")
+            if echo "$WORKERS" | jq -e 'any(.[]; .is_online == true)' >/dev/null 2>&1; then
+              echo "Worker is registered and online!"
+              echo "$WORKERS"
+              exit 0
+            fi
+            echo "Attempt $i: no online worker yet (response: $WORKERS), retrying in 5s..."
+            sleep 5
+          done
+          echo "Worker did not register and come online within 2 minutes"
+          echo "Last response: $WORKERS"
+          exit 1
+
+      # --- bento-bench: end-to-end job submission ---
+
+      - name: Pull bento-bench image
+        run: docker pull ${{ env.BENTO_BENCH_IMAGE }}
+
+      - name: Run bento-bench
+        run: |
+          # Get the docker network that the compose stack is using
+          NETWORK=$(docker inspect testing-bento-hancho-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
+          echo "Using docker network: $NETWORK"
+          echo "Using suite ${{ env.BENTO_BENCH_SUITE }}"
+          
+          echo "Running bento-bench..."
+          docker run --rm \
+            --network "$NETWORK" \
+            -e BENTO_API_URL=http://bento-hancho:8082 \
+            -e RUST_LOG=info \
+            ${{ env.BENTO_BENCH_IMAGE }} \
+            run --fetch ${{ env.BENTO_BENCH_SUITE }}
+
+      - name: Collect worker service logs
+        if: always()
+        run: |
+          # Create a stopped container with the worker-storage volume mounted,
+          # then docker cp extracts the logs to the runner's local filesystem
+          # (docker cp works client-side, so it lands in the runner container).
+          docker create --name log-extractor \
+            -v testing_worker-storage:/storage:ro \
+            alpine:3
+          mkdir -p /tmp/worker-logs
+          docker cp log-extractor:/storage/logs/. /tmp/worker-logs/ || true
+          docker rm log-extractor
+
+      - name: Upload worker service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-logs-${{ github.run_id }}
+          path: /tmp/worker-logs/
+          if-no-files-found: warn
+
+      - name: Dump compose logs and tear down
+        if: always()
+        run: |
+          echo "===== r0-init logs ====="
+          docker compose -f ./testing/docker-compose.yml logs r0-init || true
+          
+          echo "===== minio,minio-init logs ====="
+          docker compose -f ./testing/docker-compose.yml logs minio-init minio || true
+          
+          echo "===== bento-hancho logs ====="
+          docker compose -f ./testing/docker-compose.yml logs bento-hancho || true
+          
+          echo "===== hancho-worker logs ====="
+          docker compose -f ./testing/docker-compose.yml logs hancho-worker || true
+          
+          docker compose -f ./testing/docker-compose.yml down || true
+          docker volume rm testing_worker-storage testing_bento-hancho-data testing_minio-data || true

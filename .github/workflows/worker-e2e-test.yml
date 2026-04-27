@@ -1,4 +1,4 @@
-name: Worker - Smoke Test
+name: Worker - E2E Test
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
       - 'crates/hancho/**'
       - 'Cargo.*'
       - 'Dockerfile'
-      - '.github/workflows/worker-smoke-test.yml'
+      - '.github/workflows/worker-e2e-test.yml'
   pull_request:
     branches: [main]
     paths:
@@ -16,7 +16,7 @@ on:
       - 'crates/hancho/**'
       - 'Cargo.*'
       - 'Dockerfile'
-      - '.github/workflows/worker-smoke-test.yml'
+      - '.github/workflows/worker-e2e-test.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -24,13 +24,12 @@ concurrency:
 
 env:
   GOST_VERSION: "3.2.6"
-  TS_AUTH_KEY: ${{ secrets.WORKER_TS_AUTH_NO_ACCESS }}
   BENTO_BENCH_IMAGE: "ghcr.io/zerokrab/bento-bench:sha-1401c2e"
   BENTO_BENCH_SUITE: "https://boundless-benchmarks.mintybasil.dev/suites/suite-og-4-1m-10m.tar.zst"
 
 jobs:
-  smoke-test:
-    name: Worker Smoke Test
+  e2e-test:
+    name: Worker E2E Test
     runs-on: [self-hosted, linux, x64, rust, gpu]
     timeout-minutes: 45
     permissions:

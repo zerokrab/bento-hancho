@@ -70,9 +70,9 @@ jobs:
       - name: Ensure r0 artifact cache volume exists
         run: docker volume create hancho-r0-storage || true
 
-      - name: Start docker compose stack
+      - name: Start bento-hancho
         run: |
-          docker compose -f ./testing/docker-compose.yml up -d --build
+          docker compose -f ./testing/docker-compose.yml up -d --build bento-hancho
 
       - name: Wait for bento-hancho to be healthy
         run: |
@@ -88,6 +88,10 @@ jobs:
           done
           echo "bento-hancho did not become healthy within 2 minutes"
           exit 1
+
+      - name: Start hancho-worker
+        run: |
+          docker compose -f ./testing/docker-compose.yml up -d --build hancho-worker
 
       - name: Wait for worker to become healthy
         run: |
@@ -106,22 +110,23 @@ jobs:
           echo "Worker did not become healthy within 5 minutes"
           exit 1
 
-      - name: Verify worker registered with bento-hancho
+      - name: Verify worker registered and online with bento-hancho
         run: |
-          echo "Checking worker registration at bento-hancho..."
-          # Wait up to 2 minutes for the registration to happen
+          echo "Checking worker registration and online status at bento-hancho..."
+          # Wait up to 2 minutes for the worker to register and come online
           for i in $(seq 1 24); do
             WORKERS=$(docker exec testing-bento-hancho-1 \
               curl -sf http://localhost:8082/workers 2>/dev/null || echo "[]")
-            if echo "$WORKERS" | grep -q '"id"'; then
-              echo "Worker is registered with manager!"
+            if echo "$WORKERS" | jq -e 'any(.[]; .is_online == true)' >/dev/null 2>&1; then
+              echo "Worker is registered and online!"
               echo "$WORKERS"
               exit 0
             fi
-            echo "Attempt $i: no workers registered yet, retrying in 5s..."
+            echo "Attempt $i: no online worker yet (response: $WORKERS), retrying in 5s..."
             sleep 5
           done
-          echo "Worker did not register within 2 minutes"
+          echo "Worker did not register and come online within 2 minutes"
+          echo "Last response: $WORKERS"
           exit 1
 
       # --- bento-bench: end-to-end job submission ---
@@ -134,8 +139,7 @@ jobs:
           # Get the docker network that the compose stack is using
           NETWORK=$(docker inspect testing-bento-hancho-1 --format='{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}')
           echo "Using docker network: $NETWORK"
-          echo "Using provided bench suite (./testing/bench-suite):"
-          ls -la ./testing/bench-suite
+          echo "Using suite ${{ env.BENTO_BENCH_SUITE }}"
           
           echo "Running bento-bench..."
           docker run --rm \

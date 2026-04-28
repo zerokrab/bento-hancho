@@ -35,6 +35,7 @@ if [ ! -f /storage/vars/.db_initialized ]; then
 
     echo "host all all 127.0.0.1/32 scram-sha-256" >> "$PGDATA/pg_hba.conf"
     echo "host all all ::1/128 scram-sha-256" >> "$PGDATA/pg_hba.conf"
+    echo "host all all 172.16.0.0/12 scram-sha-256" >> "$PGDATA/pg_hba.conf"
 
     touch /storage/vars/.db_initialized
 fi

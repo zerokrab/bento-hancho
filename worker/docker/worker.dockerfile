@@ -7,6 +7,13 @@ FROM grafana/promtail:3.5 AS promtail-source
 
 FROM tailscale/tailscale:v1.90.8 AS tailscale-source
 
+# Build gost from source — eliminates trust in external CDN binary (see issue #136)
+FROM golang:1.24-bookworm AS gost-builder
+RUN git clone --depth 1 --branch v3.2.6 https://github.com/go-gost/gost /tmp/gost && \
+    cd /tmp/gost && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /usr/local/bin/gost . && \
+    rm -rf /tmp/gost
+
 FROM ${CUDA_RUNTIME_IMG} AS builder
 
 RUN apt-get update && apt-get install -y \
@@ -44,8 +51,7 @@ COPY --from=tailscale-source /usr/local/bin/tailscaled /usr/local/bin/tailscaled
 COPY --from=tailscale-source /usr/local/bin/tailscale /usr/local/bin/tailscale
 RUN mkdir -p /var/run/tailscale /var/cache/tailscale /var/lib/tailscale
 
-COPY gost /usr/bin/gost
-RUN chmod +x /usr/bin/gost
+COPY --from=gost-builder /usr/local/bin/gost /usr/bin/gost
 
 RUN mkdir -p /bundle
 

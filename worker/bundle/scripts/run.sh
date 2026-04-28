@@ -144,6 +144,7 @@ export S3_REGION="auto"
 export S3_BUCKET=${S3_BUCKET:-"workflow"}
 require_var S3_ACCESS_KEY
 require_var S3_SECRET_KEY
+export S3_ACCESS_KEY S3_SECRET_KEY
 export RISC0_HOME="/storage/artifacts/groth_16"
 export BLAKE3_GROTH16_SETUP_DIR="/storage/artifacts/blake3_groth16/"
 export RUST_LOG=${RUST_LOG:-"info"}

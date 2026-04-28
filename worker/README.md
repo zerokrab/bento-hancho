@@ -16,8 +16,8 @@ Docker image (private) is available at `ghcr.io/mintybasil/hancho-worker`.
 | `MANAGER_URL`           | Yes                     | URL for the hancho API               |
 | `S3_URL`                | Yes                     | URL to S3/minio                               |
 | `S3_BUCKET`             | No (default `workflow`) | S3 bucket name                                |
-| `S3_ACCESS_KEY`         | No (default `admin`)    | S3 access key                                 |
-| `S3_SECRET_KEY`         | No (default `password`) | S3 secret key                                 |
+| `S3_ACCESS_KEY`         | Yes                     | S3 access key                                 |
+| `S3_SECRET_KEY`         | Yes                     | S3 secret key                                 |
 | `ENABLE_TAILSCALE`      | No (default `false`)    | Run tailscaled + route outbound via TS SOCKS5 |
 | `TS_AUTH_KEY`           | When TS enabled              | Tailscale authentication key                  |
 | `EXTERNAL_API_URL`      | When TS disabled         | Worker's reachable REST API URL (for manager) |

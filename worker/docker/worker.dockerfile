@@ -11,7 +11,7 @@ FROM tailscale/tailscale:v1.90.8 AS tailscale-source
 FROM golang:1.24-bookworm AS gost-builder
 RUN git clone --depth 1 --branch v3.2.6 https://github.com/go-gost/gost /tmp/gost && \
     cd /tmp/gost && \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /usr/local/bin/gost . && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /usr/local/bin/gost ./cmd/gost/ && \
     rm -rf /tmp/gost
 
 FROM ${CUDA_RUNTIME_IMG} AS builder

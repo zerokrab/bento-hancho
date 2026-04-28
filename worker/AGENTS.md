@@ -19,7 +19,8 @@ TS_AUTH_KEY=*** ./testing/run.sh clean
 
 Set `SKIP_R0_INIT=true` as a container env var to skip fetching risc0 artifacts (groth16, blake3, bento binaries) during development.
 
-The `gost` binary must exist at the `worker/` directory root before building the Docker image. `testing/run.sh` downloads it automatically.
+`gost` is compiled from source inside the Docker build (multi-stage, `gost-builder` stage).
+No pre-downloaded binary is required. See `worker/docker/worker.dockerfile`.
 
 Everything in `worker/testing/worker-storage` is generated from tests and should not be directly modified.
 

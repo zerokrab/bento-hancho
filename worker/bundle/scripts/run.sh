@@ -137,7 +137,7 @@ export PROMTAIL_LOCAL_URL="http://localhost:7002${PROMTAIL_REMOTE_PATH}"
 # === Worker service config ===
 
 export REST_API_PORT=8081
-export DATABASE_URL="postgresql://worker:password@localhost:5432/taskdb"
+# DATABASE_URL is set below, after setup-postgres.sh runs
 export REDIS_PORT=6380
 export REDIS_URL="redis://localhost:${REDIS_PORT}"
 export S3_REGION="auto"
@@ -186,6 +186,14 @@ envsubst < $CONFIGS_DIR/promtail.template.yml > $CONFIGS_DIR/promtail.yml
 envsubst < $CONFIGS_DIR/redis.template.conf > $CONFIGS_DIR/redis.conf
 
 source /storage/scripts/setup-postgres.sh
+
+# Read DATABASE_URL written by setup-postgres.sh (first boot) or already present (restarts).
+if [[ -f "$VARS_DIR/.db_url" ]]; then
+  export DATABASE_URL=$(cat "$VARS_DIR/.db_url")
+else
+  echo "ERROR: $VARS_DIR/.db_url not found. Postgres initialization may have failed." >&2
+  exit 1
+fi
 
 # === Run ===
 

@@ -142,8 +142,9 @@ export REDIS_PORT=6380
 export REDIS_URL="redis://localhost:${REDIS_PORT}"
 export S3_REGION="auto"
 export S3_BUCKET=${S3_BUCKET:-"workflow"}
-export S3_ACCESS_KEY=${S3_ACCESS_KEY:-"admin"}
-export S3_SECRET_KEY=${S3_SECRET_KEY:-"admin12345"}
+require_var S3_ACCESS_KEY
+require_var S3_SECRET_KEY
+export S3_ACCESS_KEY S3_SECRET_KEY
 export RISC0_HOME="/storage/artifacts/groth_16"
 export BLAKE3_GROTH16_SETUP_DIR="/storage/artifacts/blake3_groth16/"
 export RUST_LOG=${RUST_LOG:-"info"}

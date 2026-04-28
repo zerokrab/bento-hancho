@@ -33,7 +33,8 @@ if [ ! -f /storage/vars/.db_initialized ]; then
     su postgres -c "psql -c \"GRANT pg_read_all_settings TO worker;\""
     su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D $PGDATA stop -m fast"
 
-    echo "host all all 0.0.0.0/0 trust" >> "$PGDATA/pg_hba.conf"
+    echo "host all all 127.0.0.1/32 scram-sha-256" >> "$PGDATA/pg_hba.conf"
+    echo "host all all ::1/128 scram-sha-256" >> "$PGDATA/pg_hba.conf"
 
     touch /storage/vars/.db_initialized
 fi

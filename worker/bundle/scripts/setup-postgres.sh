@@ -28,12 +28,24 @@ if [ ! -f /storage/vars/.db_initialized ]; then
 
     su postgres -c "psql -c \"SHOW data_directory;\""
 
-    su postgres -c "psql -c \"CREATE USER worker WITH PASSWORD 'password';\""
+    # Determine DB password: use operator-supplied value or generate a random one.
+    if [[ -n "${POSTGRES_PASSWORD:-}" ]]; then
+      DB_PASSWORD="$POSTGRES_PASSWORD"
+      echo "Using operator-supplied POSTGRES_PASSWORD."
+    else
+      DB_PASSWORD=$(openssl rand -hex 16)
+      echo "Generated random Postgres password."
+    fi
+
+    su postgres -c "psql -c \"CREATE USER worker WITH PASSWORD '$DB_PASSWORD';\""
     su postgres -c "psql -c \"CREATE DATABASE taskdb OWNER worker;\""
     su postgres -c "psql -c \"GRANT pg_read_all_settings TO worker;\""
     su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D $PGDATA stop -m fast"
 
     echo "host all all 0.0.0.0/0 trust" >> "$PGDATA/pg_hba.conf"
+
+    # Persist the connection URL so run.sh can consume it on every startup.
+    echo "postgresql://worker:${DB_PASSWORD}@localhost:5432/taskdb" > /storage/vars/.db_url
 
     touch /storage/vars/.db_initialized
 fi

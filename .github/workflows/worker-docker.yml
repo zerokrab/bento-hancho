@@ -5,7 +5,6 @@ on:
 
 env:
   IMAGE_NAME: zerokrab/bento-hancho-worker
-  GOST_VERSION: "3.2.6"
 
 jobs:
   build-and-push:
@@ -36,22 +35,6 @@ jobs:
           tags: |
             type=sha
             type=raw,value=latest
-          labels: |
-            GOST_VERSION=${{ env.GOST_VERSION }}
-
-      - name: Download gost binary
-        uses: dsaltares/fetch-gh-release-asset@master
-        with:
-          repo: 'go-gost/gost'
-          version: 'tags/v${{ env.GOST_VERSION }}'
-          file: 'gost_${{ env.GOST_VERSION }}_linux_amd64v3.tar.gz'
-          target: ./gost.tar.gz
-          token: ${{ github.token }}
-
-      - name: Untar gost binary into worker/
-        run: |
-          tar -xvf gost.tar.gz gost
-          mv gost worker/gost
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v5

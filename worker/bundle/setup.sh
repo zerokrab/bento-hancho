@@ -41,7 +41,7 @@ mv -f /bundle/scripts/*.sh $STORAGE_ROOT/scripts
 chmod +x "$SCRIPTS_DIR"/*
 
 # risc0 initialization
-if [[ SKIP_R0_INIT != "true" ]]; then
+if [[ "$SKIP_R0_INIT" != "true" ]]; then
   source "$SCRIPTS_DIR/init-r0.sh"
 fi
 

@@ -177,7 +177,7 @@ source /storage/scripts/setup-postgres.sh
 
 # Read DATABASE_URL written by setup-postgres.sh (first boot) or already present (restarts).
 if [[ -f "$VARS_DIR/.db_url" ]]; then
-  export DATABASE_URL=$(cat "$VARS_DIR/.db_url")
+  export DATABASE_URL="$(cat "$VARS_DIR/.db_url")"
 else
   echo "ERROR: $VARS_DIR/.db_url not found. Postgres initialization may have failed." >&2
   exit 1

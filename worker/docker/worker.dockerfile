@@ -1,4 +1,5 @@
 ARG CUDA_RUNTIME_IMG=nvidia/cuda:12.9.1-runtime-ubuntu24.04
+ARG GOST_VERSION=3.2.6
 
 # Add application images so we can later extract binaries
 FROM nvcr.io/nvidia/k8s/dcgm-exporter:3.3.9-3.6.1-ubuntu22.04 AS dcgm-source
@@ -8,7 +9,6 @@ FROM grafana/promtail:3.5 AS promtail-source
 FROM tailscale/tailscale:v1.90.8 AS tailscale-source
 
 # Build gost from source — eliminates trust in external CDN binary (see issue #136)
-ARG GOST_VERSION=3.2.6
 FROM golang:1.24-bookworm AS gost-builder
 ARG GOST_VERSION
 RUN git clone --depth 1 --branch v${GOST_VERSION} https://github.com/go-gost/gost /tmp/gost && \

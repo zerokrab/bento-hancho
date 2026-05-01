@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 #
 # Builds a bundle and starts the worker container.
-# - Gost binary is downloaded for image build
 # - Goth16 & Blake3 artifacts are downloaded and cached, to be served by the local fileserver.
 # NOTE: Blake3 artifacts are persisted in a docker volume to avoid repeating decompression.
 #       Alternatively, set SKIP_R0_INIT=true to skip fetching all risc0 components.
@@ -16,11 +15,6 @@ docker compose -f ./testing/docker-compose.yml down
 set -eux
 
 mkdir -p $FS_PATH
-
-# Fetch gost binary for image build
-if [[ ! -e ./gost ]]; then
-  curl -L -o ./gost https://hancho-worker.cloudflare-y513l.workers.dev/artifacts/gost_3.2.6_linux_amd64v3
-fi
 
 # Cache downloaded artifacts locally to be served by fileserver
 if [[ ! -e $FS_PATH/groth16_artifacts.tar.zst ]]; then

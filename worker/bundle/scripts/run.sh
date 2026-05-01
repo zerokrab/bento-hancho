@@ -50,8 +50,8 @@ export PGDATA=$STORAGE_ROOT/postgres
 # === Worker identity ===
 
 WORKER_ID_PATH="$VARS_DIR/.worker_id"
-if [[ ! -e "$WORKER_ID_PATH" ]]; then
-  echo "worker-$RANDOM" > "$WORKER_ID_PATH"
+if [[ ! -s "$WORKER_ID_PATH" ]]; then
+  echo "worker-$(cat /proc/sys/kernel/random/uuid)" > "$WORKER_ID_PATH"
 fi
 export WORKER_ID=$(cat "$WORKER_ID_PATH")
 export HOST_NAME=${HOST_NAME:-$WORKER_ID}
@@ -148,7 +148,7 @@ export S3_ACCESS_KEY S3_SECRET_KEY
 export RISC0_HOME="/storage/artifacts/groth_16"
 export BLAKE3_GROTH16_SETUP_DIR="/storage/artifacts/blake3_groth16/"
 export RUST_LOG=${RUST_LOG:-"info"}
-export RUST_BACKTRACE=${RUST_BACKTRACE:-"1"}
+export RUST_BACKTRACE=${RUST_BACKTRACE:-"0"}
 
 # === GPU / agent configuration ===
 

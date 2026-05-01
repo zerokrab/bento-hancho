@@ -10,3 +10,6 @@ tmp/
 worker/testing/fileserver/
 worker/testing/fileserver-staging/
 worker/testing/worker-storage/
+branch_structure.json
+temp_auto_push.bat
+temp_interactive_push.bat

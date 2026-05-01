@@ -51,7 +51,7 @@ export PGDATA=$STORAGE_ROOT/postgres
 
 WORKER_ID_PATH="$VARS_DIR/.worker_id"
 if [[ ! -e "$WORKER_ID_PATH" ]]; then
-  cat /proc/sys/kernel/random/uuid > "$WORKER_ID_PATH"
+  echo "worker-$(cat /proc/sys/kernel/random/uuid)" > "$WORKER_ID_PATH"
 fi
 export WORKER_ID=$(cat "$WORKER_ID_PATH")
 export HOST_NAME=${HOST_NAME:-$WORKER_ID}

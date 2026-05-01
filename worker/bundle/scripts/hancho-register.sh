@@ -34,10 +34,14 @@ estimate_cycles() {
 
 WORKER_ID=$(cat /storage/vars/.worker_id)
 
+# Extract the postgres password from DATABASE_URL (set by run.sh from .db_url)
+# DATABASE_URL format: postgresql://worker:<password>@localhost:5432/taskdb
+DB_PASSWORD=$(echo "$DATABASE_URL" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p')
+
 if [[ "${ENABLE_TAILSCALE:-false}" == "true" ]]; then
   TS_IP=$(tailscale ip --1)
   API_URL="http://$TS_IP:$REST_API_PORT"
-  TASKDB_URL="postgresql://worker:password@$TS_IP:15432/taskdb"
+  TASKDB_URL="postgresql://worker:${DB_PASSWORD}@${TS_IP}:15432/taskdb"
 else
   API_URL="$EXTERNAL_API_URL"
   TASKDB_URL="$EXTERNAL_TASKDB_URL"
@@ -45,7 +49,10 @@ fi
 
 MAX_CYCLES=$(estimate_cycles)
 
-echo "Registering worker => id: $WORKER_ID, api_url: $API_URL, taskdb_url: $TASKDB_URL, max_cycles: $MAX_CYCLES"
+# Redact password from TASKDB_URL for logging
+TASKDB_URL_REDACTED=$(echo "$TASKDB_URL" | sed 's/\(.*:\/\/[^:]*:\)[^@]*\(@.*\)/\1***\2/')
+
+echo "Registering worker => id: $WORKER_ID, api_url: $API_URL, taskdb_url: $TASKDB_URL_REDACTED, max_cycles: $MAX_CYCLES"
 
 curl -i --fail -X PUT "$MANAGER_LOCAL_URL/workers/$WORKER_ID" \
   -H "Content-Type: application/json" \

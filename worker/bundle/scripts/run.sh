@@ -50,7 +50,7 @@ export PGDATA=$STORAGE_ROOT/postgres
 # === Worker identity ===
 
 WORKER_ID_PATH="$VARS_DIR/.worker_id"
-if [[ ! -e "$WORKER_ID_PATH" ]]; then
+if [[ ! -s "$WORKER_ID_PATH" ]]; then
   echo "worker-$(cat /proc/sys/kernel/random/uuid)" > "$WORKER_ID_PATH"
 fi
 export WORKER_ID=$(cat "$WORKER_ID_PATH")
